@@ -155,6 +155,8 @@ export class AtomStage {
   private currentBottomInset: number
   private targetBottomInset: number
   private annotationsEnabled = true
+  private ambientMode = false
+  private userMovedCamera = false
   private disposed = false
 
   constructor(
@@ -245,12 +247,10 @@ export class AtomStage {
       this.currentModel = null
     }
     this.calloutStates.clear()
+    this.userMovedCamera = false
 
     const nextModel: AtomicModel<TId> = this.factories[id]()
     this.currentModel = nextModel as AnyAtomicModel
-
-    this.controls.minDistance = nextModel.minDistance ?? DEFAULT_MIN_DISTANCE
-    this.controls.maxDistance = nextModel.maxDistance ?? DEFAULT_MAX_DISTANCE
 
     this.mountModel(nextModel)
     this.applyCameraPreset(nextModel.defaultCamera, immediateCamera)
@@ -281,6 +281,18 @@ export class AtomStage {
     }
   }
 
+  public setAmbientMode(enabled: boolean): void {
+    if (this.disposed || this.ambientMode === enabled) return
+    this.ambientMode = enabled
+    this.controls.enabled = !enabled
+    this.controls.autoRotate = enabled
+    this.controls.autoRotateSpeed = 0.52
+    this.userMovedCamera = false
+    if (this.currentModel) {
+      this.applyCameraPreset(this.currentModel.defaultCamera, false)
+    }
+  }
+
   public dispatch(action: ModelAction): void {
     if (this.disposed || !this.currentModel?.handleAction) return
     this.currentModel.handleAction(action)
@@ -296,6 +308,7 @@ export class AtomStage {
 
   public resetCamera(): void {
     if (this.disposed || !this.currentModel) return
+    this.userMovedCamera = false
     this.applyCameraPreset(this.currentModel.defaultCamera, false)
   }
 
@@ -349,6 +362,7 @@ export class AtomStage {
     const [px, py, pz] = preset.position
     const [tx, ty, tz] = preset.target
     const responsiveScale = this.computeAspectDistanceScale()
+    this.syncControlsDistanceBounds(responsiveScale)
     const targetVec = new THREE.Vector3(tx, ty, tz)
     const offsetVec = new THREE.Vector3(px - tx, py - ty, pz - tz).multiplyScalar(
       responsiveScale,
@@ -374,15 +388,33 @@ export class AtomStage {
   }
 
   private computeAspectDistanceScale(): number {
-    const usableWidth = Math.max(this.viewportWidth, 1)
-    const usableHeight = Math.max(
-      this.viewportHeight - this.targetTopInset - this.targetBottomInset,
-      1,
-    )
-    const usableAspect = usableWidth / usableHeight
-    if (usableAspect >= 1.24) return 1.02
-    if (usableAspect >= 0.94) return 1.12
-    return Math.min(1.52 / Math.max(usableAspect, 0.48), 1.85)
+    const w = Math.max(this.viewportWidth, 1)
+    const h = Math.max(this.viewportHeight, 1)
+    const fullAspect = w / h
+    const usableHeight = Math.max(h - this.targetTopInset - this.targetBottomInset, 1)
+    const usableRatio = usableHeight / h
+
+    let horizontalScale: number
+    if (fullAspect >= 1.24) {
+      horizontalScale = 1.02
+    } else if (fullAspect >= 0.94) {
+      horizontalScale = 1.12
+    } else {
+      // Scale distance from the real horizontal camera FOV so wide assemblies (Dalton, Bohr n=4) fit portrait phones with breathing room
+      horizontalScale = Math.min(1.12 / Math.max(fullAspect, 0.38), 2.85)
+    }
+
+    const verticalScale =
+      usableRatio < 0.68 ? Math.min(0.68 / Math.max(usableRatio, 0.4), 1.65) : 1
+    const ambientBoost = this.ambientMode ? 1.14 : 1
+    return Math.max(horizontalScale, verticalScale) * ambientBoost
+  }
+
+  private syncControlsDistanceBounds(scale: number): void {
+    const baseMin = this.currentModel?.minDistance ?? DEFAULT_MIN_DISTANCE
+    const baseMax = this.currentModel?.maxDistance ?? DEFAULT_MAX_DISTANCE
+    this.controls.minDistance = baseMin
+    this.controls.maxDistance = Math.max(baseMax, baseMax * Math.max(1, scale * 1.15))
   }
 
   /**
@@ -420,16 +452,18 @@ export class AtomStage {
     const w = this.viewportWidth
     const h = this.viewportHeight
     const isCompact = w <= 768
-    const scaleFactor = isCompact ? 0.62 : 1
-    const safeLeft = isCompact ? 8 : 18
-    const safeRight = w - (isCompact ? 8 : 18)
-    const safeTop = this.currentTopInset + (isCompact ? 12 : 20)
+    const isPortrait = isCompact && h > w * 1.15
+    const scaleFactorX = isCompact ? (isPortrait ? 0.44 : 0.62) : 1
+    const scaleFactorY = isCompact ? (isPortrait ? 1.24 : 0.68) : 1
+    const safeLeft = isCompact ? 10 : 18
+    const safeRight = w - (isCompact ? 10 : 18)
+    const safeTop = this.currentTopInset + (isCompact ? 28 : 20)
     const safeBottom =
-      h - this.currentBottomInset - (isCompact ? 22 : CARD_VERTICAL_MARGIN)
+      h - this.currentBottomInset - (isCompact ? 24 : CARD_VERTICAL_MARGIN)
     const maxSafeBottom = Math.max(safeTop + 10, safeBottom)
-    const estimatedWidth = isCompact ? 116 : CARD_ESTIMATED_WIDTH
-    const stubLen = isCompact ? 9 : CARD_HORIZONTAL_STUB
-    const minGapY = isCompact ? 34 : 44
+    const estimatedWidth = isCompact ? Math.min(132, Math.floor((w - 36) * 0.44)) : CARD_ESTIMATED_WIDTH
+    const stubLen = isCompact ? 8 : CARD_HORIZONTAL_STUB
+    const minGapY = isCompact ? 42 : 44
 
     this.projOrigin.set(0, 0, 0).project(this.camera)
     const originX = (this.projOrigin.x * 0.5 + 0.5) * w
@@ -459,8 +493,14 @@ export class AtomStage {
       if (item.originOffset) {
         baseX = originX
         baseY = originY
-        dx = item.originOffset[0] * scaleFactor
-        dy = item.originOffset[1] * scaleFactor
+        dx = item.originOffset[0] * scaleFactorX
+        dy = item.originOffset[1] * scaleFactorY
+        if (isPortrait && Math.abs(item.originOffset[1]) >= 25) {
+          const minPortraitOffsetY = Math.min(136, (maxSafeBottom - safeTop) * 0.28)
+          if (Math.abs(dy) < minPortraitOffsetY) {
+            dy = Math.sign(dy) * minPortraitOffsetY
+          }
+        }
       } else {
         if (item.cardWorldPos) {
           const [cx, cy, cz] = item.cardWorldPos
@@ -471,8 +511,8 @@ export class AtomStage {
           baseX = anchorX
           baseY = anchorY
         }
-        dx = (item.offsetX ?? 54) * scaleFactor
-        dy = (item.offsetY ?? -42) * scaleFactor
+        dx = (item.offsetX ?? 54) * scaleFactorX
+        dy = (item.offsetY ?? -42) * scaleFactorY
       }
 
       const absDx = Math.abs(dx)
@@ -666,11 +706,19 @@ export class AtomStage {
 
   private readonly handleResize = (): void => {
     if (this.disposed) return
+    const prevWidth = this.viewportWidth
     this.viewportWidth = Math.max(window.innerWidth, 1)
     this.viewportHeight = Math.max(window.innerHeight, 1)
     this.syncCameraViewOffset()
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     this.renderer.setSize(this.viewportWidth, this.viewportHeight, false)
+    this.syncControlsDistanceBounds(this.computeAspectDistanceScale())
+    if (Math.abs(this.viewportWidth - prevWidth) > 2) {
+      this.calloutStates.clear()
+      if (this.currentModel && !this.userMovedCamera) {
+        this.applyCameraPreset(this.currentModel.defaultCamera, false)
+      }
+    }
   }
 
   private readonly handleVisibilityChange = (): void => {
@@ -683,6 +731,7 @@ export class AtomStage {
   }
 
   private readonly handleControlsStart = (): void => {
+    this.userMovedCamera = true
     this.cameraTransition = null
     this.callbacks.onUserInteract?.()
   }

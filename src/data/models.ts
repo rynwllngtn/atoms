@@ -1,5 +1,15 @@
 import type { ModelId } from '@/engine/types'
 
+export interface ModelDossier {
+  readonly distinguishes: string
+  readonly shape: string
+  readonly physics: string
+  readonly bonding: string
+  readonly newAtoms: string
+  readonly caveatLabel: string
+  readonly caveatText: string
+}
+
 export interface AtomicModelMeta {
   readonly id: ModelId
   readonly indexLabel: '01' | '02' | '03' | '04' | '05'
@@ -11,6 +21,10 @@ export interface AtomicModelMeta {
   readonly yearShort: string
   readonly subtitle: string
   readonly solidityStage: string
+  readonly physicsTag: string
+  readonly accentDark: string
+  readonly accentLight: string
+  readonly dossier: ModelDossier
 }
 
 export const ATOMIC_MODELS: readonly AtomicModelMeta[] = [
@@ -25,6 +39,24 @@ export const ATOMIC_MODELS: readonly AtomicModelMeta[] = [
     yearShort: '1803',
     subtitle: 'Núcleo maciço com calórico e rearranjo em proporções fixas.',
     solidityStage: 'Núcleo maciço + halo fluido',
+    physicsTag: 'Mecânica newtoniana',
+    accentDark: '#e5a443',
+    accentLight: '#b45309',
+    dossier: {
+      distinguishes:
+        'Massa atômica relativa (tomando H = 1 como referência) e o diâmetro efetivo ocupado pelo átomo. Todos os átomos de um mesmo elemento seriam idênticos.',
+      shape:
+        'Muito além da caricatura posterior de “bola de bilhar”, os desenhos originais de Dalton traziam um núcleo esférico rígido cercado por uma “atmosfera de calórico” cuja densidade diminuía com a distância.',
+      physics:
+        'Centro 100% maciço, indivisível e impenetrável. Já a atmosfera de calórico era um fluido elástico de calor — variando em proporção conforme o elemento — que explicava a repulsão entre partículas iguais e os estados físicos.',
+      bonding:
+        'União em proporções inteiras pequenas formando “átomos compostos” (moléculas). Pela regra da máxima simplicidade, Dalton formulava a água como HO.',
+      newAtoms:
+        'Expressamente proibida: nenhuma reação química cria, destrói ou transmuta átomos — apenas os rearranja.',
+      caveatLabel: 'Nota histórica',
+      caveatText:
+        'A equação CH₄ + 2 O₂ → CO₂ + 2 H₂O ilustra a conservação da massa em notação moderna; fórmulas diatômicas (O₂) e H₂O só se consolidaram depois, com Avogadro e Cannizzaro.',
+    },
   },
   {
     id: 'thomson',
@@ -35,8 +67,26 @@ export const ATOMIC_MODELS: readonly AtomicModelMeta[] = [
     title: 'Modelo de Thomson',
     year: '1904',
     yearShort: '1904',
-    subtitle: 'Anéis girantes de corpúsculos em fluido positivo.',
+    subtitle: 'Corpúsculos em fluido positivo contínuo e anéis girantes.',
     solidityStage: 'Fluido positivo atravessável',
+    physicsTag: 'Eletromagnetismo clássico',
+    accentDark: '#f06584',
+    accentLight: '#be123c',
+    dossier: {
+      distinguishes:
+        'A quantidade de elétrons (chamados de “corpúsculos”) e seu arranjo em anéis internos. Padrões repetitivos — como o núcleo (1 + 5) reaparecendo em 17 e⁻ — buscavam explicar a Tabela Periódica.',
+      shape:
+        'Embora popularizado como “pudim de passas” com elétrons estáticos encrustados, o artigo original de 1904 descrevia uma esfera de carga positiva uniforme com corpúsculos girando em anéis concêntricos no seu interior.',
+      physics:
+        'Não era sólido: a carga positiva funcionava como um meio contínuo fluido e difuso, atravessado pelos elétrons sem resistência mecânica, equilibrando atração radial e repulsão mútua.',
+      bonding:
+        'Primeira base elétrica da ligação química: transferência de elétrons entre anéis pouco estáveis (ligação iônica). Falhava ao explicar moléculas apolares como H₂ e O₂.',
+      newAtoms:
+        'Com o átomo divisível, Thomson cogitou que anéis sobrecarregados pudessem perder energia, colapsar e ejetar partículas, abrindo caminho para explicar a radioatividade.',
+      caveatLabel: 'Periodicidade (1904)',
+      caveatText:
+        'No modo Modelo 1904, alterne 5 → 6 → 17 e⁻: com 5, todos cabem em um anel; o 6º empurra 1 para o centro (1 + 5); com 17, a dupla interna (1 + 5) se repete.',
+    },
   },
   {
     id: 'rutherford',
@@ -49,6 +99,24 @@ export const ATOMIC_MODELS: readonly AtomicModelMeta[] = [
     yearShort: '1911',
     subtitle: 'Núcleo positivo minúsculo cercado por espaço vazio.',
     solidityStage: 'Quase 100% espaço vazio',
+    physicsTag: 'Física clássica em crise',
+    accentDark: '#f58231',
+    accentLight: '#c2410c',
+    dossier: {
+      distinguishes:
+        'A carga elétrica positiva concentrada no núcleo. Em 1913, Henry Moseley provou por raios X que essa carga coincide com o Número Atômico (Z), definindo cada elemento.',
+      shape:
+        'Núcleo central minúsculo (~10⁻¹⁵ m) com quase toda a massa, cercado por uma região periférica de elétrons ~100.000 vezes maior (~10⁻¹⁰ m). O arranjo exato ficou em aberto em 1911.',
+      physics:
+        'Quase 100% vazio. Pela eletrodinâmica de Maxwell, elétrons acelerados em trajetória curva deveriam irradiar energia continuamente e colapsar sobre o núcleo em cerca de 10⁻¹¹ s.',
+      bonding:
+        'Não propôs teoria própria de ligações, mas separou definitivamente a Química (eletrosfera) da Física Nuclear (núcleo).',
+      newAtoms:
+        'Encerra o dogma da imutabilidade: transmutação natural (Rutherford e Soddy) e artificial em 1919 (¹⁴N + α → ¹⁷O + p).',
+      caveatLabel: 'Sem nêutrons em 1911',
+      caveatText:
+        'O núcleo é representado no modelo 3D apenas como carga positiva concentrada (+Z), pois o nêutron só foi descoberto por James Chadwick em 1932.',
+    },
   },
   {
     id: 'bohr',
@@ -61,6 +129,24 @@ export const ATOMIC_MODELS: readonly AtomicModelMeta[] = [
     yearShort: '1913',
     subtitle: 'Camadas quantizadas, saltos instantâneos e fótons.',
     solidityStage: 'Vazio com degraus discretos',
+    physicsTag: 'Física semiclássica',
+    accentDark: '#22c7e0',
+    accentLight: '#0e7490',
+    dossier: {
+      distinguishes:
+        'A carga nuclear (Z) e a distribuição dos elétrons em camadas de energia, relacionando os elétrons de valência às propriedades periódicas.',
+      shape:
+        'Núcleo central cercado por órbitas circulares concêntricas de raios rigidamente permitidos (n = 1, 2, 3, …). Em 1916, Sommerfeld adicionou órbitas elípticas para explicar linhas finas.',
+      physics:
+        'Quase todo vazio, sob física híbrida: mantém Coulomb em cada órbita, mas postula estados estacionários (L = nħ) sem radiação e saltos instantâneos com fótons ΔE = hν.',
+      bonding:
+        'Em 1913, Bohr tentou explicar ligações covalentes (como H₂) com um anel de elétrons compartilhado entre os núcleos — superado por Lewis (1916) e pela mecânica quântica (1927).',
+      newAtoms:
+        'Mantém a separação de Rutherford: espectros e reações químicas ocorrem nas camadas eletrônicas; novos elementos exigem reações nucleares.',
+      caveatLabel: 'Escala radial',
+      caveatText:
+        'No hidrogênio, os raios crescem com n² (1 : 4 : 9 : 16). Na visualização 3D estão comprimidos para legibilidade em sala; já as energias Eₙ e os comprimentos de onda dos fótons são fiéis.',
+    },
   },
   {
     id: 'quantum',
@@ -73,6 +159,24 @@ export const ATOMIC_MODELS: readonly AtomicModelMeta[] = [
     yearShort: '1926+',
     subtitle: 'Densidade de probabilidade |ψ|², nós e fases.',
     solidityStage: 'Sem casca · probabilidade |ψ|²',
+    physicsTag: 'Mecânica quântica',
+    accentDark: '#818cf8',
+    accentLight: '#4338ca',
+    dossier: {
+      distinguishes:
+        'Prótons (Z, elemento químico), nêutrons (N, descobertos por Chadwick em 1932, diferenciando isótopos) e o estado eletrônico descrito pelos números quânticos (n, l, mₗ, mₛ).',
+      shape:
+        'Desaparecem cascas rígidas e órbitas planas: entram orbitais obtidos da equação de Schrödinger — esferas (s), lóbulos (p), trevos (d) e estruturas (f) separados por regiões nodais.',
+      physics:
+        'Mecânica quântica pura (dualidade onda-partícula, Heisenberg, spin e Pauli). A rigidez macroscópica da matéria decorre de repulsão eletrostática somada ao Princípio da Exclusão de Pauli.',
+      bonding:
+        'Sobreposição (overlap) de funções de onda: interferência construtiva eleva a densidade eletrônica entre núcleos (covalente); há ainda caráter iônico e bandas metálicas.',
+      newAtoms:
+        'Regida pelas forças nuclear forte e fraca: fusão estelar, captura de nêutrons em supernovas, fissão, decaimentos α/β e aceleradores.',
+      caveatLabel: 'Fase ≠ carga elétrica',
+      caveatText:
+        'Em 2s, 2p e 3d, as duas cores representam o sinal matemático da função de onda (+ e −), decisivo na interferência de ligações — não cargas elétricas opostas.',
+    },
   },
 ] as const
 

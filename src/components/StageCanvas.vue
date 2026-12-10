@@ -12,7 +12,6 @@ import {
   BOTTOM_DOCK_HEIGHT_PX,
   HEADER_HEIGHT_PX,
   MOBILE_HEADER_HEIGHT_PX,
-  MOBILE_SHEET_BAR_HEIGHT_PX,
   useAtomStage,
 } from '@/composables/useAtomStage'
 import type { ProjectedAnnotation } from '@/engine/types'
@@ -41,15 +40,17 @@ const {
   subscribeAnnotations,
   hasInteracted,
   hudVisible,
+  isAmbient,
   isMobile,
+  mobileSheetHeight,
 } = useAtomStage()
 
 const stageCenterX = '50%'
 
 const stageCenterY = computed(() => {
-  if (!hudVisible.value) return '50%'
+  if (isAmbient.value || !hudVisible.value) return '50%'
   const top = isMobile.value ? MOBILE_HEADER_HEIGHT_PX : HEADER_HEIGHT_PX
-  const bottom = isMobile.value ? MOBILE_SHEET_BAR_HEIGHT_PX : BOTTOM_DOCK_HEIGHT_PX
+  const bottom = isMobile.value ? mobileSheetHeight.value : BOTTOM_DOCK_HEIGHT_PX
   const offset = (top - bottom) / 2
   return offset === 0 ? '50%' : `calc(50% + ${offset}px)`
 })
@@ -163,6 +164,7 @@ onUnmounted(() => {
 <template>
   <div
     class="stage-wrapper"
+    :class="{ 'is-ambient': isAmbient }"
     :style="{ '--stage-center-x': stageCenterX, '--stage-center-y': stageCenterY }"
   >
     <canvas
@@ -211,8 +213,8 @@ onUnmounted(() => {
     </div>
 
     <Transition name="fade-fast">
-      <p v-if="hudVisible && !hasInteracted && !isMobile" class="orbit-hint">
-        Arraste para girar · Scroll para zoom
+      <p v-if="!isAmbient && hudVisible && !hasInteracted" class="orbit-hint">
+        {{ isMobile ? 'Arraste · Pinça para zoom' : 'Arraste para girar · Scroll para zoom' }}
       </p>
     </Transition>
   </div>
@@ -228,6 +230,10 @@ onUnmounted(() => {
   height: 100dvh;
   overflow: hidden;
   z-index: 0;
+}
+
+.stage-wrapper.is-ambient {
+  pointer-events: none;
 }
 
 .stage-canvas {
@@ -352,14 +358,14 @@ onUnmounted(() => {
 
 .orbit-hint {
   position: fixed;
-  top: calc(var(--header-height) + 18px);
-  right: 20px;
+  bottom: 20px;
+  right: 24px;
   margin: 0;
   font-family: var(--font-mono);
   font-size: 0.63rem;
   letter-spacing: 0.03em;
   color: var(--text-muted);
-  opacity: 0.78;
+  opacity: 0.68;
   pointer-events: none;
   white-space: nowrap;
   text-shadow: 0 1px 8px var(--stage-bg);
@@ -368,7 +374,9 @@ onUnmounted(() => {
 
 @media (max-width: 768px) {
   .callout-card {
-    padding: 0.2rem 0.38rem;
+    max-width: min(132px, calc(44vw - 16px));
+    padding: 0.22rem 0.4rem;
+    white-space: normal;
   }
 
   .callout-title {
@@ -377,6 +385,16 @@ onUnmounted(() => {
 
   .callout-detail {
     font-size: 0.56rem;
+  }
+
+  .orbit-hint {
+    top: calc(54px + env(safe-area-inset-top) + 8px);
+    bottom: auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    font-size: 0.58rem;
+    opacity: 0.68;
   }
 }
 </style>

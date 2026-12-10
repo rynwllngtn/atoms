@@ -150,42 +150,44 @@ function onRutherfordInput(event: Event): void {
 
     <!-- THOMSON -->
     <template v-else-if="props.modelId === 'thomson'">
-      <div class="seg-group" role="group" aria-label="Quantidade de elétrons">
+      <div class="ctrl-row ctrl-row-thomson">
+        <div class="seg-group thomson-counts" role="group" aria-label="Quantidade de elétrons">
+          <button
+            v-for="count in thomsonCounts"
+            :key="count"
+            type="button"
+            class="seg-btn mono-num"
+            :class="{ 'is-active': modelStates.thomson.electronCount === count }"
+            @click="dispatch({ type: 'thomson:setElectronCount', count })"
+          >
+            {{ count }} e⁻
+          </button>
+        </div>
+
+        <span class="ctrl-sep" aria-hidden="true" />
+
+        <div class="seg-group thomson-layouts" role="group" aria-label="Disposição dos elétrons">
+          <button
+            v-for="option in thomsonLayouts"
+            :key="option.id"
+            type="button"
+            class="seg-btn"
+            :class="{ 'is-active': modelStates.thomson.layout === option.id }"
+            :title="option.title"
+            @click="dispatch({ type: 'thomson:setLayout', layout: option.id })"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+
         <button
-          v-for="count in thomsonCounts"
-          :key="count"
           type="button"
-          class="seg-btn mono-num"
-          :class="{ 'is-active': modelStates.thomson.electronCount === count }"
-          @click="dispatch({ type: 'thomson:setElectronCount', count })"
+          class="primary-chip thomson-pause"
+          @click="dispatch({ type: 'thomson:togglePause' })"
         >
-          {{ count }} e⁻
+          {{ modelStates.thomson.paused ? 'Retomar' : 'Pausar' }}
         </button>
       </div>
-
-      <span class="ctrl-sep" aria-hidden="true" />
-
-      <div class="seg-group" role="group" aria-label="Disposição dos elétrons">
-        <button
-          v-for="option in thomsonLayouts"
-          :key="option.id"
-          type="button"
-          class="seg-btn"
-          :class="{ 'is-active': modelStates.thomson.layout === option.id }"
-          :title="option.title"
-          @click="dispatch({ type: 'thomson:setLayout', layout: option.id })"
-        >
-          {{ option.label }}
-        </button>
-      </div>
-
-      <button
-        type="button"
-        class="primary-chip"
-        @click="dispatch({ type: 'thomson:togglePause' })"
-      >
-        {{ modelStates.thomson.paused ? 'Retomar' : 'Pausar' }}
-      </button>
     </template>
 
     <!-- RUTHERFORD -->
@@ -215,31 +217,33 @@ function onRutherfordInput(event: Event): void {
         </div>
       </div>
 
-      <button
-        type="button"
-        class="primary-chip"
-        @click="dispatch({ type: 'rutherford:toggleSweep' })"
-      >
-        {{ rutherfordSweepLabel }}
-      </button>
+      <div class="ctrl-row ctrl-row-even">
+        <button
+          type="button"
+          class="primary-chip"
+          @click="dispatch({ type: 'rutherford:toggleSweep' })"
+        >
+          {{ rutherfordSweepLabel }}
+        </button>
 
-      <button
-        v-if="modelStates.rutherford.collapsePhase === 'orbiting'"
-        type="button"
-        class="hazard-chip"
-        title="Simular colapso radiativo previsto por Maxwell"
-        @click="dispatch({ type: 'rutherford:triggerCollapse' })"
-      >
-        Colapso (Maxwell)
-      </button>
-      <button
-        v-else
-        type="button"
-        class="hazard-chip is-active"
-        @click="dispatch({ type: 'rutherford:resetOrbits' })"
-      >
-        Restaurar
-      </button>
+        <button
+          v-if="modelStates.rutherford.collapsePhase === 'orbiting'"
+          type="button"
+          class="hazard-chip"
+          title="Simular colapso radiativo previsto por Maxwell"
+          @click="dispatch({ type: 'rutherford:triggerCollapse' })"
+        >
+          Colapso (Maxwell)
+        </button>
+        <button
+          v-else
+          type="button"
+          class="hazard-chip is-active"
+          @click="dispatch({ type: 'rutherford:resetOrbits' })"
+        >
+          Restaurar
+        </button>
+      </div>
     </template>
 
     <!-- BOHR -->
@@ -253,23 +257,25 @@ function onRutherfordInput(event: Event): void {
         </div>
       </Transition>
 
-      <div class="seg-group" role="group" aria-label="Selecionar camada n">
-        <button
-          v-for="n in bohrLevels"
-          :key="n"
-          type="button"
-          class="seg-btn mono-num"
-          :class="{
-            'is-active': modelStates.bohr.level === n,
-            'is-pending': modelStates.bohr.pendingLevel === n,
-          }"
-          @click="dispatch({ type: 'bohr:setLevel', level: n })"
-        >
-          n={{ n }}
-        </button>
-      </div>
+      <div class="ctrl-row ctrl-row-split">
+        <div class="seg-group" role="group" aria-label="Selecionar camada n">
+          <button
+            v-for="n in bohrLevels"
+            :key="n"
+            type="button"
+            class="seg-btn mono-num"
+            :class="{
+              'is-active': modelStates.bohr.level === n,
+              'is-pending': modelStates.bohr.pendingLevel === n,
+            }"
+            @click="dispatch({ type: 'bohr:setLevel', level: n })"
+          >
+            n={{ n }}
+          </button>
+        </div>
 
-      <span class="mono-badge">{{ bohrEnergyText }}</span>
+        <span class="mono-badge">{{ bohrEnergyText }}</span>
+      </div>
     </template>
 
     <!-- QUANTUM -->
@@ -287,20 +293,22 @@ function onRutherfordInput(event: Event): void {
         </button>
       </div>
 
-      <span class="mono-meta">{{ quantumNumbers[modelStates.quantum.orbital] }}</span>
+      <div class="ctrl-row ctrl-row-split">
+        <span class="mono-meta">{{ quantumNumbers[modelStates.quantum.orbital] }}</span>
 
-      <span class="ctrl-sep" aria-hidden="true" />
+        <span class="ctrl-sep" aria-hidden="true" />
 
-      <button
-        type="button"
-        class="toggle-chip"
-        :class="{ 'is-on': modelStates.quantum.sliced }"
-        :aria-pressed="modelStates.quantum.sliced"
-        @click="dispatch({ type: 'quantum:toggleSlice' })"
-      >
-        <span>Corte z ≤ 0</span>
-        <span class="state-dot" aria-hidden="true" />
-      </button>
+        <button
+          type="button"
+          class="toggle-chip"
+          :class="{ 'is-on': modelStates.quantum.sliced }"
+          :aria-pressed="modelStates.quantum.sliced"
+          @click="dispatch({ type: 'quantum:toggleSlice' })"
+        >
+          <span>Corte z ≤ 0</span>
+          <span class="state-dot" aria-hidden="true" />
+        </button>
+      </div>
     </template>
   </div>
 </template>
@@ -311,6 +319,10 @@ function onRutherfordInput(event: Event): void {
   align-items: center;
   gap: 0.45rem;
   white-space: nowrap;
+}
+
+.ctrl-row {
+  display: contents;
 }
 
 .ctrl-sep {
@@ -574,9 +586,45 @@ function onRutherfordInput(event: Event): void {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 0.56rem;
+    gap: 0.48rem;
     width: 100%;
     white-space: normal;
+  }
+
+  .ctrl-row {
+    display: grid;
+    gap: 0.48rem;
+    align-items: center;
+    width: 100%;
+  }
+
+  .ctrl-row-split {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ctrl-row-even {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ctrl-row-thomson {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .thomson-counts {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .thomson-pause {
+    grid-column: 2;
+    grid-row: 1;
+    width: auto;
+    padding: 0 0.78rem;
+  }
+
+  .thomson-layouts {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
 
   .ctrl-sep {
@@ -591,16 +639,17 @@ function onRutherfordInput(event: Event): void {
   }
 
   .seg-btn {
-    height: 32px;
-    padding: 0 0.28rem;
-    font-size: 0.74rem;
+    height: 36px;
+    padding: 0 0.3rem;
+    font-size: 0.76rem;
   }
 
   .toggle-chip,
   .primary-chip,
   .hazard-chip {
     width: 100%;
-    height: 34px;
+    height: 38px;
+    font-size: 0.76rem;
     justify-content: space-between;
   }
 
@@ -609,10 +658,16 @@ function onRutherfordInput(event: Event): void {
     justify-content: center;
   }
 
+  .ctrl-row-split > .primary-chip,
+  .ctrl-row-split > .toggle-chip {
+    width: auto;
+    padding: 0 0.78rem;
+  }
+
   .scale-cluster {
     flex-direction: column;
     align-items: stretch;
-    gap: 0.28rem;
+    gap: 0.2rem;
   }
 
   .scale-readout {
@@ -625,18 +680,32 @@ function onRutherfordInput(event: Event): void {
     width: 100%;
   }
 
+  .scale-slider {
+    height: 24px;
+  }
+
   .mono-badge {
-    text-align: left;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .mono-meta {
+    font-size: 0.7rem;
   }
 
   .transition-pill {
-    position: static;
-    transform: none;
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 10px);
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100vw - 24px);
     justify-content: center;
     flex-wrap: wrap;
-    border-radius: var(--radius-sm);
-    box-shadow: none;
+    text-align: center;
+    border-radius: 10px;
     white-space: normal;
+    z-index: 25;
   }
 }
 </style>

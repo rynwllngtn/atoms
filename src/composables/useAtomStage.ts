@@ -28,20 +28,24 @@ import { QuantumModel } from '@/models/QuantumModel'
 import { RutherfordModel } from '@/models/RutherfordModel'
 import { ThomsonModel } from '@/models/ThomsonModel'
 
-export const HEADER_HEIGHT_PX = 58
+export const HEADER_HEIGHT_PX = 98
 export const BOTTOM_DOCK_HEIGHT_PX = 78
-export const MOBILE_HEADER_HEIGHT_PX = 50
-export const MOBILE_SHEET_BAR_HEIGHT_PX = 56
+export const MOBILE_HEADER_HEIGHT_PX = 54
+export const MOBILE_SHEET_BAR_HEIGHT_PX = 58
 const MOBILE_BREAKPOINT_PX = 768
 
 export type AnnotationsListener = (annotations: readonly ProjectedAnnotation[]) => void
 
 export interface AtomStageController {
   readonly activeModelId: ComputedRef<ModelId>
+  readonly isHome: ComputedRef<boolean>
+  readonly isDetails: ComputedRef<boolean>
+  readonly isAmbient: ComputedRef<boolean>
   readonly theme: Readonly<Ref<ThemeMode>>
   readonly hudVisible: Readonly<Ref<boolean>>
   readonly annotationsVisible: Readonly<Ref<boolean>>
   readonly mobileSheetOpen: Readonly<Ref<boolean>>
+  readonly mobileSheetHeight: Readonly<Ref<number>>
   readonly isMobile: Readonly<Ref<boolean>>
   readonly hasInteracted: Readonly<Ref<boolean>>
   readonly modelStates: Readonly<ModelStateMap>
@@ -49,6 +53,8 @@ export interface AtomStageController {
   unmountStage: () => void
   subscribeAnnotations: (listener: AnnotationsListener) => () => void
   dispatch: (action: ModelAction) => void
+  setHomePreviewModel: (id: ModelId) => void
+  setMobileSheetHeight: (height: number) => void
   toggleAnnotations: () => void
   toggleMobileSheet: () => void
   toggleTheme: () => void
@@ -111,6 +117,9 @@ function isEditableTarget(target: EventTarget | null): boolean {
  */
 export function provideAtomStage(
   activeModelId: ComputedRef<ModelId>,
+  isHome: ComputedRef<boolean>,
+  isDetails: ComputedRef<boolean>,
+  setHomePreviewModel: (id: ModelId) => void,
 ): AtomStageController {
   const router = useRouter()
 
@@ -121,25 +130,30 @@ export function provideAtomStage(
   const theme = ref<ThemeMode>(loadInitialTheme())
   const hudVisible = ref(true)
   const annotationsVisible = ref(true)
+  const isAmbient = computed(() => isHome.value || isDetails.value)
   const isMobile = ref(
     typeof window !== 'undefined' ? window.innerWidth <= MOBILE_BREAKPOINT_PX : false,
   )
-  const mobileSheetOpen = ref(false)
+  const mobileSheetOpen = ref(
+    typeof window !== 'undefined' ? window.innerHeight > 540 : true,
+  )
+  const mobileSheetHeight = ref(MOBILE_SHEET_BAR_HEIGHT_PX)
   const hasInteracted = ref(false)
   const modelStates = reactive<ModelStateMap>(createInitialModelStates())
 
   const viewportInsets = computed<ViewportInsets>(() => {
-    if (!hudVisible.value) {
+    if (isAmbient.value || !hudVisible.value) {
       return { top: 0, bottom: 0 }
     }
-    if (isMobile.value) {
-      return { top: MOBILE_HEADER_HEIGHT_PX, bottom: MOBILE_SHEET_BAR_HEIGHT_PX }
+    const top = isMobile.value ? MOBILE_HEADER_HEIGHT_PX : HEADER_HEIGHT_PX
+    return {
+      top,
+      bottom: isMobile.value ? mobileSheetHeight.value : BOTTOM_DOCK_HEIGHT_PX,
     }
-    return { top: HEADER_HEIGHT_PX, bottom: BOTTOM_DOCK_HEIGHT_PX }
   })
 
   const effectiveAnnotationsEnabled = computed(
-    () => hudVisible.value && annotationsVisible.value,
+    () => !isAmbient.value && hudVisible.value && annotationsVisible.value,
   )
 
   const updateModelState = <TId extends ModelId>(
@@ -182,6 +196,7 @@ export function provideAtomStage(
       theme.value,
       viewportInsets.value,
     )
+    stage.setAmbientMode(isAmbient.value)
     stage.setAnnotationsEnabled(effectiveAnnotationsEnabled.value)
     stage.setModel(activeModelId.value, true)
   }
@@ -205,6 +220,18 @@ export function provideAtomStage(
     mobileSheetOpen.value = !mobileSheetOpen.value
   }
 
+  const setMobileSheetHeight = (height: number): void => {
+    if (!Number.isFinite(height)) return
+    const maxAllowed =
+      typeof window !== 'undefined'
+        ? Math.max(MOBILE_SHEET_BAR_HEIGHT_PX, Math.round(window.innerHeight * 0.65))
+        : 480
+    const next = Math.min(Math.max(Math.round(height), MOBILE_SHEET_BAR_HEIGHT_PX), maxAllowed)
+    if (next !== mobileSheetHeight.value) {
+      mobileSheetHeight.value = next
+    }
+  }
+
   const toggleTheme = (): void => {
     theme.value = theme.value === 'dark' ? 'light' : 'dark'
   }
@@ -225,6 +252,13 @@ export function provideAtomStage(
     },
     { immediate: true },
   )
+
+  watch(isAmbient, (ambient) => {
+    if (ambient) {
+      hudVisible.value = true
+    }
+    stage?.setAmbientMode(ambient)
+  })
 
   watch(
     theme,
@@ -250,6 +284,7 @@ export function provideAtomStage(
   const handleKeyDown = (event: KeyboardEvent): void => {
     if (event.ctrlKey || event.metaKey || event.altKey) return
     if (isEditableTarget(event.target)) return
+    if (isAmbient.value) return
 
     if (event.code === 'Space') {
       event.preventDefault()
@@ -299,10 +334,14 @@ export function provideAtomStage(
 
   const controller: AtomStageController = {
     activeModelId,
+    isHome,
+    isDetails,
+    isAmbient,
     theme,
     hudVisible,
     annotationsVisible,
     mobileSheetOpen,
+    mobileSheetHeight,
     isMobile,
     hasInteracted,
     modelStates,
@@ -310,6 +349,8 @@ export function provideAtomStage(
     unmountStage,
     subscribeAnnotations,
     dispatch,
+    setHomePreviewModel,
+    setMobileSheetHeight,
     toggleAnnotations,
     toggleMobileSheet,
     toggleTheme,
