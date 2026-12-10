@@ -186,23 +186,6 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
-.kbd-key {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.15rem;
-  height: 1.15rem;
-  padding: 0 0.25rem;
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  font-family: var(--font-mono);
-  font-size: 0.62rem;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--text-muted);
-}
-
 .thin-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;

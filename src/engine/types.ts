@@ -15,12 +15,15 @@ export interface SceneAnnotation {
   readonly label: string
   readonly detail?: string
   readonly swatch?: string
-  /** Fixed pixel offset relative to anchor point (used when radialOut is false/omitted). */
+  /** Optional stabilized 3D position anchoring the floating card separately from the leader tip. */
+  readonly cardWorldPos?: readonly [number, number, number]
+  /** Optional fixed screen-space pixel offset relative to the projected world origin for orbit-immune cards. */
+  readonly originOffset?: readonly [number, number]
+  /** Preferred side of the anchor/origin where the card sits (flipped only near viewport edges with hysteresis). */
+  readonly side?: 'left' | 'right'
+  /** Fixed pixel offset relative to anchor or cardWorldPos (used when originOffset is omitted). */
   readonly offsetX?: number
   readonly offsetY?: number
-  /** When true, pushes the callout radially away from the projected world origin. */
-  readonly radialOut?: boolean
-  readonly radialDistance?: number
 }
 
 export interface ProjectedAnnotation {
@@ -47,7 +50,7 @@ export interface DaltonState {
 
 export type ThomsonElectronCount = 5 | 6 | 17
 
-export type ThomsonLayout = 'volumetric' | 'coplanar' | 'static'
+export type ThomsonLayout = 'static' | 'rings'
 
 export interface ThomsonState {
   readonly electronCount: ThomsonElectronCount
@@ -82,8 +85,6 @@ export interface BohrSpectralLine {
   readonly region: SpectralRegion
   readonly darkHex: string
   readonly lightHex: string
-  /** Normalized visual position [0, 1] along the didactic spectrum strip (UV -> Visible -> IV). */
-  readonly stripPosition: number
 }
 
 export interface BohrTransition {
@@ -104,7 +105,6 @@ export interface BohrState {
   readonly energyEv: number
   readonly pendingLevel: BohrLevel | null
   readonly lastTransition: BohrTransition | null
-  readonly emittedKeys: readonly string[]
 }
 
 export type QuantumOrbital = '1s' | '2s' | '2p' | '3d'
@@ -134,8 +134,6 @@ export type ModelAction =
   | { readonly type: 'rutherford:triggerCollapse' }
   | { readonly type: 'rutherford:resetOrbits' }
   | { readonly type: 'bohr:setLevel'; readonly level: BohrLevel }
-  | { readonly type: 'bohr:emitPair'; readonly high: BohrLevel; readonly low: BohrLevel }
-  | { readonly type: 'bohr:clearSpectrum' }
   | { readonly type: 'quantum:setOrbital'; readonly orbital: QuantumOrbital }
   | { readonly type: 'quantum:toggleSlice' }
 
@@ -179,7 +177,6 @@ export const BOHR_SPECTRAL_LINES: readonly BohrSpectralLine[] = [
     region: 'UV',
     darkHex: '#818cf8',
     lightHex: '#4338ca',
-    stripPosition: 0.08,
   },
   {
     key: '1-3',
@@ -191,7 +188,6 @@ export const BOHR_SPECTRAL_LINES: readonly BohrSpectralLine[] = [
     region: 'UV',
     darkHex: '#9333ea',
     lightHex: '#6d28d9',
-    stripPosition: 0.17,
   },
   {
     key: '1-2',
@@ -203,7 +199,6 @@ export const BOHR_SPECTRAL_LINES: readonly BohrSpectralLine[] = [
     region: 'UV',
     darkHex: '#c084fc',
     lightHex: '#7e22ce',
-    stripPosition: 0.28,
   },
   {
     key: '2-4',
@@ -215,7 +210,6 @@ export const BOHR_SPECTRAL_LINES: readonly BohrSpectralLine[] = [
     region: 'Visível',
     darkHex: '#22d3ee',
     lightHex: '#0891b2',
-    stripPosition: 0.54,
   },
   {
     key: '2-3',
@@ -227,7 +221,6 @@ export const BOHR_SPECTRAL_LINES: readonly BohrSpectralLine[] = [
     region: 'Visível',
     darkHex: '#ef4444',
     lightHex: '#dc2626',
-    stripPosition: 0.72,
   },
   {
     key: '3-4',
@@ -239,7 +232,6 @@ export const BOHR_SPECTRAL_LINES: readonly BohrSpectralLine[] = [
     region: 'IV',
     darkHex: '#fb7185',
     lightHex: '#9f1239',
-    stripPosition: 0.91,
   },
 ] as const
 
@@ -251,7 +243,7 @@ export function createInitialModelStates(): ModelStateMap {
     },
     thomson: {
       electronCount: 17,
-      layout: 'volumetric',
+      layout: 'static',
       paused: false,
     },
     rutherford: {
@@ -266,7 +258,6 @@ export function createInitialModelStates(): ModelStateMap {
       energyEv: BOHR_LEVEL_ENERGY_EV[1],
       pendingLevel: null,
       lastTransition: null,
-      emittedKeys: [],
     },
     quantum: {
       orbital: '1s',

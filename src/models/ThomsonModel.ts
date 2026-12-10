@@ -1,5 +1,10 @@
 import * as THREE from 'three'
 import { disposeObjectTree } from '@/engine/dispose'
+import {
+  createVolumetricFluidMaterial,
+  setVolumetricFluidColors,
+  type VolumetricFluidUniforms,
+} from '@/engine/fluidShader'
 import { createRadialGlowTexture } from '@/engine/textures'
 import type {
   AtomicModel,
@@ -17,9 +22,6 @@ interface RingSpec {
   readonly count: number
   readonly radius: number
   readonly speed: number
-  readonly tiltX: number
-  readonly tiltZ: number
-  readonly yOffset: number
 }
 
 interface RingTrackEntry {
@@ -37,28 +39,22 @@ interface ElectronEntry {
 }
 
 const SPHERE_RADIUS = 2.85
-const ELECTRON_RADIUS = 0.2
+const ELECTRON_RADIUS = 0.18
 const MAX_STATIC_RADIUS = SPHERE_RADIUS * 0.79
-const JITTER_AMPLITUDE = 0.045
+const JITTER_AMPLITUDE = 0.026
 
-/**
- * Stable equilibrium ring numbers from Thomson's 1904 Philosophical Magazine paper:
- * - 5 fits inside a single ring
- * - 6 forces 1 corpuscle to the center: (1 + 5)
- * - 17 repeats the exact (1 + 5) inner motif inside an outer ring of 11
- */
 const RING_CONFIGS: Readonly<Record<ThomsonElectronCount, readonly RingSpec[]>> = {
   5: [
-    { count: 5, radius: 1.56, speed: 1.08, tiltX: 0.36, tiltZ: -0.22, yOffset: 0 },
+    { count: 5, radius: 1.62, speed: 1.04 },
   ],
   6: [
-    { count: 1, radius: 0, speed: 0, tiltX: 0, tiltZ: 0, yOffset: 0 },
-    { count: 5, radius: 1.74, speed: 0.98, tiltX: 0.44, tiltZ: -0.24, yOffset: 0 },
+    { count: 1, radius: 0, speed: 0 },
+    { count: 5, radius: 1.78, speed: 0.94 },
   ],
   17: [
-    { count: 1, radius: 0, speed: 0, tiltX: 0, tiltZ: 0, yOffset: 0 },
-    { count: 5, radius: 1.18, speed: 1.28, tiltX: 0.72, tiltZ: 0.28, yOffset: 0.14 },
-    { count: 11, radius: 2.18, speed: 0.74, tiltX: -0.52, tiltZ: 0.42, yOffset: -0.1 },
+    { count: 1, radius: 0, speed: 0 },
+    { count: 5, radius: 1.2, speed: 1.22 },
+    { count: 11, radius: 2.2, speed: 0.7 },
   ],
 }
 
@@ -66,10 +62,12 @@ const THEME_STYLES: Readonly<
   Record<
     ThemeMode,
     {
-      readonly fluidColor: number
-      readonly fluidEmissive: number
+      readonly fluidCore: number
+      readonly fluidMid: number
+      readonly fluidRim: number
       readonly frontOpacity: number
       readonly backOpacity: number
+      readonly coreGlowColor: number
       readonly coreGlowOpacity: number
       readonly trackColor: number
       readonly trackOpacity: number
@@ -79,34 +77,33 @@ const THEME_STYLES: Readonly<
   >
 > = {
   dark: {
-    fluidColor: 0xf06584,
-    fluidEmissive: 0x500724,
-    frontOpacity: 0.28,
-    backOpacity: 0.13,
-    coreGlowOpacity: 0.46,
+    fluidCore: 0x9f1239,
+    fluidMid: 0xf06584,
+    fluidRim: 0xfecdd3,
+    frontOpacity: 0.34,
+    backOpacity: 0.26,
+    coreGlowColor: 0xf06584,
+    coreGlowOpacity: 0.32,
     trackColor: 0xfda4af,
-    trackOpacity: 0.42,
+    trackOpacity: 0.36,
     electronColor: 0x38bdf8,
     electronEmissive: 0x0c4a6e,
   },
   light: {
-    fluidColor: 0xe11d48,
-    fluidEmissive: 0x4c0519,
-    frontOpacity: 0.2,
-    backOpacity: 0.1,
-    coreGlowOpacity: 0.26,
+    fluidCore: 0x881337,
+    fluidMid: 0xe11d48,
+    fluidRim: 0xfb7185,
+    frontOpacity: 0.25,
+    backOpacity: 0.18,
+    coreGlowColor: 0xe11d48,
+    coreGlowOpacity: 0.18,
     trackColor: 0xbe123c,
-    trackOpacity: 0.34,
+    trackOpacity: 0.3,
     electronColor: 0x0369a1,
     electronEmissive: 0x082f49,
   },
 }
 
-/**
- * Generates well-separated deterministic positions distributed throughout the full
- * interior volume (never glued only to the outer shell) via Fibonacci seeding and
- * short electrostatic-style relaxation clamped inside the positive sphere.
- */
 function buildVolumetricStaticPositions(count: number): THREE.Vector3[] {
   const goldenAngle = Math.PI * (3 - Math.sqrt(5))
   const points: THREE.Vector3[] = []
@@ -137,7 +134,6 @@ function buildVolumetricStaticPositions(count: number): THREE.Vector3[] {
           b.sub(delta)
         }
       }
-      // Keep an interior presence instead of pushing every sphere onto the outer boundary
       a.multiplyScalar(0.985)
       if (a.length() > MAX_STATIC_RADIUS) {
         a.setLength(MAX_STATIC_RADIUS)
@@ -149,10 +145,10 @@ function buildVolumetricStaticPositions(count: number): THREE.Vector3[] {
 }
 
 /**
- * Thomson's model (1904): rotating concentric rings of corpuscles embedded in a
- * diffuse continuous positive fluid sphere (3D tilted layers or original 1904
- * coplanar plane), plus a smooth morph into the popularized static plum-pudding
- * volumetric arrangement for direct classroom contrast.
+ * Thomson's model (1904): smooth morph between the popular textbook static
+ * plum-pudding picture (corpuscles embedded throughout the animated positive
+ * fluid sphere) and the coplanar rotating concentric rings analyzed in
+ * J. J. Thomson's original March 1904 paper.
  */
 export class ThomsonModel implements AtomicModel<'thomson'> {
   public readonly id = 'thomson' as const
@@ -165,6 +161,8 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
 
   private assembly: THREE.Group | null = null
   private ringsContainer: THREE.Group | null = null
+  private fluidBackMesh: THREE.Mesh | null = null
+  private fluidFrontMesh: THREE.Mesh | null = null
   private trackGeometries: THREE.TorusGeometry[] = []
 
   private electronGeo: THREE.SphereGeometry | null = null
@@ -172,27 +170,26 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
   private electronMat: THREE.MeshStandardMaterial | null = null
   private minusMat: THREE.MeshBasicMaterial | null = null
   private trackMat: THREE.MeshBasicMaterial | null = null
-  private fluidFrontMat: THREE.MeshStandardMaterial | null = null
-  private fluidBackMat: THREE.MeshStandardMaterial | null = null
+  private fluidFrontMat: THREE.ShaderMaterial | null = null
+  private fluidBackMat: THREE.ShaderMaterial | null = null
   private coreGlowMat: THREE.SpriteMaterial | null = null
 
   private rings: RingTrackEntry[] = []
   private electrons: ElectronEntry[] = []
+  private staticHighlightIndex = 0
   private emitState: ((state: ThomsonState) => void) | null = null
 
   private readonly tempRingPos = new THREE.Vector3()
   private readonly tempStaticPos = new THREE.Vector3()
-  private readonly tempEuler = new THREE.Euler()
   private readonly tempWorldPos = new THREE.Vector3()
 
   private theme: ThemeMode = 'dark'
   private electronCount: ThomsonElectronCount = 17
-  private layout: ThomsonLayout = 'volumetric'
-  private tiltBlend = 1 // 1 = 3D volumetric/static orientation, 0 = flat 1904 plane
-  private staticBlend = 0 // 0 = rotating concentric rings (1904), 1 = static plum pudding
+  private layout: ThomsonLayout = 'static'
+  private staticBlend = 1
   private paused = false
-  private swayTime = 0
   private jitterTime = 0
+  private fluidTime = 0
 
   public mount(root: THREE.Group, context: ModelMountContext<'thomson'>): void {
     this.theme = context.theme
@@ -203,43 +200,46 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
     root.add(assembly)
 
     const style = THEME_STYLES[context.theme]
-    const sphereGeo = new THREE.SphereGeometry(SPHERE_RADIUS, 48, 36)
+    const sphereGeo = new THREE.SphereGeometry(SPHERE_RADIUS, 52, 38)
 
-    const coreGlowTex = createRadialGlowTexture(0.08, 0.56, 128)
+    const coreGlowTex = createRadialGlowTexture(0.06, 0.48, 128)
     const coreGlowMat = new THREE.SpriteMaterial({
       map: coreGlowTex,
-      color: style.fluidColor,
+      color: style.coreGlowColor,
       transparent: true,
       opacity: style.coreGlowOpacity,
       blending: context.theme === 'dark' ? THREE.AdditiveBlending : THREE.NormalBlending,
       depthWrite: false,
     })
     const coreGlow = new THREE.Sprite(coreGlowMat)
-    coreGlow.scale.set(SPHERE_RADIUS * 2.18, SPHERE_RADIUS * 2.18, 1)
+    coreGlow.scale.set(SPHERE_RADIUS * 2.1, SPHERE_RADIUS * 2.1, 1)
     coreGlow.renderOrder = 0
 
-    const fluidBackMat = new THREE.MeshStandardMaterial({
-      color: style.fluidColor,
-      emissive: style.fluidEmissive,
-      roughness: 0.65,
-      metalness: 0.02,
-      transparent: true,
-      opacity: style.backOpacity,
-      depthWrite: false,
+    const fluidBaseOptions = {
+      phase: 1.4,
+      displace: SPHERE_RADIUS * 0.026,
+      coreHex: style.fluidCore,
+      midHex: style.fluidMid,
+      rimHex: style.fluidRim,
+      freq: 2.2,
+      speed: 0.72,
+      edgeSoftness: 0.14,
+      thicknessPower: 1.05,
+      meniscusStrength: 0.62,
+    }
+
+    const fluidBackMat = createVolumetricFluidMaterial({
+      ...fluidBaseOptions,
       side: THREE.BackSide,
+      opacity: style.backOpacity,
     })
     const fluidBack = new THREE.Mesh(sphereGeo, fluidBackMat)
     fluidBack.renderOrder = 1
 
-    const fluidFrontMat = new THREE.MeshStandardMaterial({
-      color: style.fluidColor,
-      emissive: style.fluidEmissive,
-      roughness: 0.5,
-      metalness: 0.02,
-      transparent: true,
-      opacity: style.frontOpacity,
-      depthWrite: false,
+    const fluidFrontMat = createVolumetricFluidMaterial({
+      ...fluidBaseOptions,
       side: THREE.FrontSide,
+      opacity: style.frontOpacity,
     })
     const fluidFront = new THREE.Mesh(sphereGeo, fluidFrontMat)
     fluidFront.renderOrder = 4
@@ -248,11 +248,11 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
     this.ringsContainer = ringsContainer
 
     this.electronGeo = new THREE.SphereGeometry(ELECTRON_RADIUS, 26, 20)
-    this.minusGeo = new THREE.BoxGeometry(ELECTRON_RADIUS * 1.05, 0.048, ELECTRON_RADIUS * 2.08)
+    this.minusGeo = new THREE.BoxGeometry(ELECTRON_RADIUS * 1.05, 0.044, ELECTRON_RADIUS * 2.08)
     this.electronMat = new THREE.MeshStandardMaterial({
       color: style.electronColor,
       emissive: style.electronEmissive,
-      emissiveIntensity: 0.72,
+      emissiveIntensity: 0.78,
       roughness: 0.22,
       metalness: 0.14,
     })
@@ -260,10 +260,12 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
     this.trackMat = new THREE.MeshBasicMaterial({
       color: style.trackColor,
       transparent: true,
-      opacity: style.trackOpacity,
+      opacity: 0,
       depthWrite: false,
     })
 
+    this.fluidBackMesh = fluidBack
+    this.fluidFrontMesh = fluidFront
     this.fluidBackMat = fluidBackMat
     this.fluidFrontMat = fluidFrontMat
     this.coreGlowMat = coreGlowMat
@@ -271,12 +273,11 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
     assembly.add(coreGlow, fluidBack, ringsContainer, fluidFront)
 
     this.electronCount = 17
-    this.layout = 'volumetric'
-    this.tiltBlend = 1
-    this.staticBlend = 0
+    this.layout = 'static'
+    this.staticBlend = 1
     this.paused = false
-    this.swayTime = 0
     this.jitterTime = 0
+    this.fluidTime = 0
 
     this.rebuildParticles()
     this.applyPositions()
@@ -287,28 +288,36 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
     if (!this.assembly) return
 
     const damp = 1 - Math.exp(-delta * 8.2)
-    const targetTilt = this.layout === 'coplanar' ? 0 : 1
-    const tiltDiff = targetTilt - this.tiltBlend
-    this.tiltBlend = Math.abs(tiltDiff) > 0.001 ? this.tiltBlend + tiltDiff * damp : targetTilt
-
     const targetStatic = this.layout === 'static' ? 1 : 0
     const staticDiff = targetStatic - this.staticBlend
     this.staticBlend =
       Math.abs(staticDiff) > 0.001 ? this.staticBlend + staticDiff * damp : targetStatic
 
     if (!this.paused) {
-      const spinFactor = 1 - this.staticBlend * 0.85
+      const spinFactor = 1 - this.staticBlend * 0.92
       if (spinFactor > 0.01) {
         for (const ring of this.rings) {
           ring.spinAngle += delta * ring.spec.speed * spinFactor
         }
       }
       this.jitterTime += delta
-      this.swayTime += delta
-      this.assembly.rotation.y += delta * 0.11 * this.tiltBlend
+      this.fluidTime += delta
+      this.assembly.rotation.y += delta * (0.04 + 0.03 * this.staticBlend)
+    } else {
+      // Keep the positive fluid faintly alive even when paused for inspection
+      this.fluidTime += delta * 0.18
     }
 
-    this.assembly.rotation.x = Math.sin(this.swayTime * 0.28) * 0.14 * this.tiltBlend
+    if (this.fluidBackMat && this.fluidFrontMat) {
+      ;(this.fluidBackMat.uniforms as VolumetricFluidUniforms).uTime.value = this.fluidTime
+      ;(this.fluidFrontMat.uniforms as VolumetricFluidUniforms).uTime.value = this.fluidTime
+    }
+    if (this.fluidBackMesh && this.fluidFrontMesh) {
+      const drift = this.fluidTime * 0.14
+      this.fluidBackMesh.rotation.y = drift
+      this.fluidFrontMesh.rotation.y = drift
+    }
+
     this.applyPositions()
   }
 
@@ -335,17 +344,15 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
     this.theme = theme
     const style = THEME_STYLES[theme]
     if (this.fluidFrontMat) {
-      this.fluidFrontMat.color.setHex(style.fluidColor)
-      this.fluidFrontMat.emissive.setHex(style.fluidEmissive)
-      this.fluidFrontMat.opacity = style.frontOpacity
+      setVolumetricFluidColors(this.fluidFrontMat, style.fluidCore, style.fluidMid, style.fluidRim)
+      ;(this.fluidFrontMat.uniforms as VolumetricFluidUniforms).uOpacity.value = style.frontOpacity
     }
     if (this.fluidBackMat) {
-      this.fluidBackMat.color.setHex(style.fluidColor)
-      this.fluidBackMat.emissive.setHex(style.fluidEmissive)
-      this.fluidBackMat.opacity = style.backOpacity
+      setVolumetricFluidColors(this.fluidBackMat, style.fluidCore, style.fluidMid, style.fluidRim)
+      ;(this.fluidBackMat.uniforms as VolumetricFluidUniforms).uOpacity.value = style.backOpacity
     }
     if (this.coreGlowMat) {
-      this.coreGlowMat.color.setHex(style.fluidColor)
+      this.coreGlowMat.color.setHex(style.coreGlowColor)
       this.coreGlowMat.opacity = style.coreGlowOpacity
       this.coreGlowMat.blending =
         theme === 'dark' ? THREE.AdditiveBlending : THREE.NormalBlending
@@ -373,37 +380,39 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
     const items: SceneAnnotation[] = [
       {
         id: 'thomson-fluid',
-        worldPos: [-1.88, 1.92, 0],
+        worldPos: [-2.18, 0.42, 0],
         label: 'Fluido positivo',
         detail: 'Meio contínuo difuso',
         swatch: 'var(--swatch-positive)',
-        offsetX: -54,
-        offsetY: -44,
+        side: 'left',
+        originOffset: [-198, -42],
       },
       {
         id: 'thomson-arrangement',
         worldPos: [0, 0, 0],
-        label: isStatic ? 'Pudim estático' : 'Anéis concêntricos',
+        label: isStatic ? 'Pudim clássico' : 'Modelo de 1904',
         detail: isStatic
           ? `${this.electronCount} e⁻ · visão didática`
-          : `${this.electronCount} e⁻ · ${ringLabel}`,
+          : `${this.electronCount} e⁻ · anéis ${ringLabel}`,
         swatch: 'var(--accent)',
-        offsetX: 74,
-        offsetY: 66,
+        side: 'right',
+        originOffset: [198, 118],
       },
     ]
 
-    const tracked = this.electrons[this.electrons.length - 1]?.mesh
+    const tracked = isStatic
+      ? this.electrons[this.staticHighlightIndex]?.mesh
+      : this.electrons[this.electrons.length - 1]?.mesh
     if (tracked) {
       tracked.getWorldPosition(this.tempWorldPos)
       items.push({
         id: 'thomson-electron',
         worldPos: [this.tempWorldPos.x, this.tempWorldPos.y, this.tempWorldPos.z],
         label: 'Elétron (−)',
-        detail: isStatic ? 'Encrustado no volume' : 'Corpúsculo girante',
+        detail: isStatic ? 'Incrustado no volume' : 'Corpúsculo girante',
         swatch: 'var(--swatch-electron)',
-        radialOut: true,
-        radialDistance: 56,
+        side: 'right',
+        originOffset: [212, -118],
       })
     }
 
@@ -422,6 +431,8 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
     this.minusMat?.dispose()
     this.trackMat?.dispose()
     this.ringsContainer = null
+    this.fluidBackMesh = null
+    this.fluidFrontMesh = null
     this.electronGeo = null
     this.minusGeo = null
     this.electronMat = null
@@ -465,7 +476,7 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
       let trackMesh: THREE.Mesh | null = null
 
       if (spec.radius > 0) {
-        const trackGeo = new THREE.TorusGeometry(spec.radius, 0.025, 12, 108)
+        const trackGeo = new THREE.TorusGeometry(spec.radius, 0.015, 10, 120)
         trackGeo.rotateX(Math.PI * 0.5)
         this.trackGeometries.push(trackGeo)
         trackMesh = new THREE.Mesh(trackGeo, this.trackMat)
@@ -494,6 +505,18 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
         cursor += 1
       }
     }
+
+    let bestIndex = 0
+    let bestScore = -Infinity
+    for (let i = 0; i < this.electrons.length; i++) {
+      const pos = this.electrons[i]!.staticPos
+      const score = pos.x + pos.y * 0.45
+      if (score > bestScore) {
+        bestScore = score
+        bestIndex = i
+      }
+    }
+    this.staticHighlightIndex = bestIndex
   }
 
   private applyPositions(): void {
@@ -504,15 +527,8 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
     }
 
     for (const ring of this.rings) {
-      if (!ring.mesh) continue
-      ring.mesh.visible = showTracks
-      if (showTracks) {
-        ring.mesh.rotation.set(
-          ring.spec.tiltX * this.tiltBlend,
-          0,
-          ring.spec.tiltZ * this.tiltBlend,
-        )
-        ring.mesh.position.y = ring.spec.yOffset * this.tiltBlend
+      if (ring.mesh) {
+        ring.mesh.visible = showTracks
       }
     }
 
@@ -526,13 +542,6 @@ export class ThomsonModel implements AtomicModel<'thomson'> {
         0,
         Math.sin(angle) * ring.spec.radius,
       )
-      this.tempEuler.set(
-        ring.spec.tiltX * this.tiltBlend,
-        0,
-        ring.spec.tiltZ * this.tiltBlend,
-      )
-      this.tempRingPos.applyEuler(this.tempEuler)
-      this.tempRingPos.y += ring.spec.yOffset * this.tiltBlend
 
       this.tempStaticPos.copy(entry.staticPos)
       if (jitterScale > 0.0005) {

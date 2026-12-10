@@ -277,7 +277,8 @@ onUnmounted(() => {
 .leader-line {
   fill: none;
   stroke: var(--callout-line);
-  stroke-width: 1.15;
+  stroke-width: 1;
+  opacity: 0.68;
   stroke-linecap: round;
   stroke-linejoin: round;
 }

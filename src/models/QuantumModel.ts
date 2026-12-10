@@ -600,8 +600,8 @@ export class QuantumModel implements AtomicModel<'quantum'> {
         label: 'Fase +',
         detail: 'Sinal da onda · não é carga',
         swatch: 'var(--swatch-phase-pos)',
-        radialOut: true,
-        radialDistance: 54,
+        side: 'right',
+        originOffset: [204, -122],
       },
       {
         id: 'q-3d-neg',
@@ -609,8 +609,8 @@ export class QuantumModel implements AtomicModel<'quantum'> {
         label: 'Fase −',
         detail: 'Sinal da onda · não é carga',
         swatch: 'var(--swatch-phase-neg)',
-        radialOut: true,
-        radialDistance: 54,
+        side: 'left',
+        originOffset: [-194, -44],
       },
       {
         id: 'q-3d-node',
@@ -618,8 +618,8 @@ export class QuantumModel implements AtomicModel<'quantum'> {
         label: 'Planos nodais',
         detail: '2 nós planares',
         swatch: 'var(--text-muted)',
-        offsetX: 48,
-        offsetY: 54,
+        side: 'right',
+        originOffset: [198, 118],
       },
     ]
   }

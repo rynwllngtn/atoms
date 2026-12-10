@@ -1,6 +1,11 @@
 import * as THREE from 'three'
 import { disposeObjectTree } from '@/engine/dispose'
 import { createRadialGlowTexture } from '@/engine/textures'
+import {
+  createWavePacketGeometry,
+  createWavePacketMaterial,
+  type WavePacketUniforms,
+} from '@/engine/wavePacket'
 import type {
   AtomicModel,
   CameraPreset,
@@ -12,11 +17,27 @@ import type {
   ThemeMode,
 } from '@/engine/types'
 
+interface SpiralTrail {
+  readonly mesh: THREE.Mesh
+  readonly geometry: THREE.BufferGeometry
+  readonly material: THREE.ShaderMaterial
+  readonly positions: Float32Array
+  readonly colors: Float32Array
+  readonly alphas: Float32Array
+  readonly sampleX: Float32Array
+  readonly sampleY: Float32Array
+  readonly sampleR: Float32Array
+  readonly sampleG: Float32Array
+  readonly sampleB: Float32Array
+  count: number
+}
+
 interface OrbitEntry {
   readonly group: THREE.Group
   readonly torus: THREE.Mesh
   readonly radius: number
   readonly electron: THREE.Mesh
+  readonly trail: SpiralTrail
   readonly speed: number
   angle: number
   readonly initialAngle: number
@@ -28,12 +49,14 @@ interface ScaleWaveRing {
   readonly phaseOffset: number
 }
 
-interface RadiationPulse {
+interface RadiationWavelet {
   readonly mesh: THREE.Mesh
-  readonly material: THREE.MeshBasicMaterial
+  readonly material: THREE.ShaderMaterial
+  readonly origin: THREE.Vector3
+  readonly direction: THREE.Vector3
   age: number
   readonly lifetime: number
-  readonly maxScale: number
+  readonly speed: number
 }
 
 const MAX_LOG_SCALE = 5 // 10^5 = 100,000x
@@ -42,7 +65,35 @@ const BASE_ATOM_RADIUS = 2.48
 const SWEEP_RATE_PER_SECOND = 1.04
 const COLLAPSE_ZOOM_RETURN_RATE = 7.5
 const COLLAPSE_DURATION_SECONDS = 2.7
-const RADIATION_INTERVAL_SECONDS = 0.068
+const COLLAPSE_TRAIL_CAPACITY = 54
+const RADIATION_INTERVAL_SECONDS = 0.145
+const IMPACT_FLASH_DURATION = 0.62
+const WAVELET_CYCLES = 3.6
+const UNIT_X = new THREE.Vector3(1, 0, 0)
+
+const TRAIL_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aColor;
+  attribute float aAlpha;
+
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    vColor = aColor;
+    vAlpha = aAlpha;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`
+
+const TRAIL_FRAGMENT_SHADER = /* glsl */ `
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha < 0.004) discard;
+    gl_FragColor = vec4(vColor, vAlpha);
+  }
+`
 
 const ORBIT_SPECS: readonly {
   readonly radius: number
@@ -81,7 +132,7 @@ const THEME_STYLES: Readonly<
 > = {
   dark: {
     orbitColor: 0x38bdf8,
-    orbitOpacity: 0.46,
+    orbitOpacity: 0.48,
     electronCore: 0xe0f2fe,
     electronGlow: 0x38bdf8,
     electronGlowOpacity: 0.56,
@@ -98,7 +149,7 @@ const THEME_STYLES: Readonly<
   },
   light: {
     orbitColor: 0x0284c7,
-    orbitOpacity: 0.42,
+    orbitOpacity: 0.44,
     electronCore: 0x0369a1,
     electronGlow: 0x0284c7,
     electronGlowOpacity: 0.36,
@@ -113,6 +164,154 @@ const THEME_STYLES: Readonly<
     nucleusGlowOpacity: 0.16,
     waveColor: 0x64748b,
   },
+}
+
+function createSpiralTrail(darkTheme: boolean): SpiralTrail {
+  const vertexCount = COLLAPSE_TRAIL_CAPACITY * 2
+  const positions = new Float32Array(vertexCount * 3)
+  const colors = new Float32Array(vertexCount * 3)
+  const alphas = new Float32Array(vertexCount)
+
+  const indices = new Uint16Array((COLLAPSE_TRAIL_CAPACITY - 1) * 6)
+  for (let i = 0; i < COLLAPSE_TRAIL_CAPACITY - 1; i++) {
+    const base = i * 2
+    const offset = i * 6
+    indices[offset] = base
+    indices[offset + 1] = base + 1
+    indices[offset + 2] = base + 2
+    indices[offset + 3] = base + 1
+    indices[offset + 4] = base + 3
+    indices[offset + 5] = base + 2
+  }
+
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3))
+  geometry.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1))
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+  geometry.setDrawRange(0, 0)
+
+  const material = new THREE.ShaderMaterial({
+    vertexShader: TRAIL_VERTEX_SHADER,
+    fragmentShader: TRAIL_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: darkTheme ? THREE.AdditiveBlending : THREE.NormalBlending,
+  })
+
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.visible = false
+  mesh.frustumCulled = false
+  mesh.renderOrder = 2
+
+  return {
+    mesh,
+    geometry,
+    material,
+    positions,
+    colors,
+    alphas,
+    sampleX: new Float32Array(COLLAPSE_TRAIL_CAPACITY),
+    sampleY: new Float32Array(COLLAPSE_TRAIL_CAPACITY),
+    sampleR: new Float32Array(COLLAPSE_TRAIL_CAPACITY),
+    sampleG: new Float32Array(COLLAPSE_TRAIL_CAPACITY),
+    sampleB: new Float32Array(COLLAPSE_TRAIL_CAPACITY),
+    count: 0,
+  }
+}
+
+function pushTrailSample(
+  trail: SpiralTrail,
+  x: number,
+  y: number,
+  color: THREE.Color,
+  maxAlpha: number,
+): void {
+  if (trail.count < COLLAPSE_TRAIL_CAPACITY) {
+    const idx = trail.count
+    trail.sampleX[idx] = x
+    trail.sampleY[idx] = y
+    trail.sampleR[idx] = color.r
+    trail.sampleG[idx] = color.g
+    trail.sampleB[idx] = color.b
+    trail.count += 1
+  } else {
+    trail.sampleX.copyWithin(0, 1)
+    trail.sampleY.copyWithin(0, 1)
+    trail.sampleR.copyWithin(0, 1)
+    trail.sampleG.copyWithin(0, 1)
+    trail.sampleB.copyWithin(0, 1)
+    const last = COLLAPSE_TRAIL_CAPACITY - 1
+    trail.sampleX[last] = x
+    trail.sampleY[last] = y
+    trail.sampleR[last] = color.r
+    trail.sampleG[last] = color.g
+    trail.sampleB[last] = color.b
+  }
+
+  if (trail.count < 2) {
+    trail.mesh.visible = false
+    return
+  }
+
+  const denom = trail.count - 1
+  for (let i = 0; i < trail.count; i++) {
+    const prev = Math.max(0, i - 1)
+    const next = Math.min(denom, i + 1)
+    let tx = trail.sampleX[next]! - trail.sampleX[prev]!
+    let ty = trail.sampleY[next]! - trail.sampleY[prev]!
+    const len = Math.hypot(tx, ty)
+    if (len > 0.0001) {
+      tx /= len
+      ty /= len
+    } else {
+      tx = 1
+      ty = 0
+    }
+    const nx = -ty
+    const ny = tx
+
+    const frac = i / denom
+    const halfWidth = 0.002 + Math.pow(frac, 1.55) * 0.02
+    const alpha = Math.pow(frac, 2.2) * maxAlpha
+    const sx = trail.sampleX[i]!
+    const sy = trail.sampleY[i]!
+    const r = trail.sampleR[i]!
+    const g = trail.sampleG[i]!
+    const b = trail.sampleB[i]!
+
+    const v0 = i * 2
+    const v1 = v0 + 1
+    trail.positions[v0 * 3] = sx + nx * halfWidth
+    trail.positions[v0 * 3 + 1] = sy + ny * halfWidth
+    trail.positions[v0 * 3 + 2] = 0
+    trail.positions[v1 * 3] = sx - nx * halfWidth
+    trail.positions[v1 * 3 + 1] = sy - ny * halfWidth
+    trail.positions[v1 * 3 + 2] = 0
+
+    trail.colors[v0 * 3] = r
+    trail.colors[v0 * 3 + 1] = g
+    trail.colors[v0 * 3 + 2] = b
+    trail.colors[v1 * 3] = r
+    trail.colors[v1 * 3 + 1] = g
+    trail.colors[v1 * 3 + 2] = b
+
+    trail.alphas[v0] = alpha
+    trail.alphas[v1] = alpha
+  }
+
+  ;(trail.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true
+  ;(trail.geometry.getAttribute('aColor') as THREE.BufferAttribute).needsUpdate = true
+  ;(trail.geometry.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true
+  trail.geometry.setDrawRange(0, denom * 6)
+  trail.mesh.visible = true
+}
+
+function resetTrail(trail: SpiralTrail): void {
+  trail.count = 0
+  trail.geometry.setDrawRange(0, 0)
+  trail.mesh.visible = false
 }
 
 function buildPositiveChargeCluster(): readonly {
@@ -150,9 +349,10 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 /**
  * Rutherford nuclear model (1911): true 100,000:1 logarithmic magnification from
- * delicate pinpoint electrons and a whisper-subtle central nuclear spark (~10^-10 m)
- * down to a cohesive positive charge core (+Z, pre-neutron 1911 at ~10^-15 m),
- * plus an interactive simulation of Maxwell's classical radiative spiral collapse.
+ * delicate pinpoint electrons and a subtle central nuclear glow (~10^-10 m) down
+ * to a cohesive positive charge core (+Z, pre-neutron 1911 at ~10^-15 m), plus
+ * a classical Maxwell radiative spiral collapse with fading spiral ribbons and
+ * outward-propagating transverse electromagnetic wavelets.
  */
 export class RutherfordModel implements AtomicModel<'rutherford'> {
   public readonly id = 'rutherford' as const
@@ -168,7 +368,9 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
   private nucleusGroup: THREE.Group | null = null
   private nucleusPinGroup: THREE.Group | null = null
   private radiationGroup: THREE.Group | null = null
-  private radiationGeo: THREE.TorusGeometry | null = null
+  private waveletGeo: THREE.TubeGeometry | null = null
+  private impactFlash: THREE.Sprite | null = null
+  private impactFlashMat: THREE.SpriteMaterial | null = null
 
   private orbitMat: THREE.MeshStandardMaterial | null = null
   private electronCoreMat: THREE.MeshBasicMaterial | null = null
@@ -182,9 +384,10 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
 
   private orbits: OrbitEntry[] = []
   private waveRings: ScaleWaveRing[] = []
-  private radiationPulses: RadiationPulse[] = []
+  private wavelets: RadiationWavelet[] = []
   private emitState: ((state: RutherfordState) => void) | null = null
   private readonly tempWorldPos = new THREE.Vector3()
+  private readonly tempDir = new THREE.Vector3()
   private readonly tempColor = new THREE.Color()
 
   private theme: ThemeMode = 'dark'
@@ -194,6 +397,7 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
   private collapsePhase: RutherfordCollapsePhase = 'orbiting'
   private collapseProgress = 0
   private radiationCooldown = 0
+  private impactFlashAge = -1
 
   public mount(root: THREE.Group, context: ModelMountContext<'rutherford'>): void {
     this.theme = context.theme
@@ -203,11 +407,12 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
     this.container = container
     root.add(container)
 
+    const isDark = context.theme === 'dark'
     const style = THEME_STYLES[context.theme]
-    const glowBlending = context.theme === 'dark' ? THREE.AdditiveBlending : THREE.NormalBlending
+    const glowBlending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending
     const softGlowTex = createRadialGlowTexture(0.06, 0.32, 128)
 
-    // 1. Delicate torus orbits (projector-safe thickness) with pinpoint glowing electrons
+    // 1. Slim torus orbits (3D tube geometry) with pinpoint glowing electrons and collapse trails
     const cloudGroup = new THREE.Group()
     this.cloudGroup = cloudGroup
     container.add(cloudGroup)
@@ -215,7 +420,7 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
     const orbitMat = new THREE.MeshStandardMaterial({
       color: style.orbitColor,
       emissive: style.orbitColor,
-      emissiveIntensity: 0.18,
+      emissiveIntensity: 0.2,
       roughness: 0.4,
       metalness: 0.08,
       transparent: true,
@@ -242,11 +447,14 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       group.rotation.set(spec.rotX, spec.rotY, spec.rotZ)
 
       const torus = new THREE.Mesh(
-        new THREE.TorusGeometry(spec.radius, 0.025, 14, 128),
+        new THREE.TorusGeometry(spec.radius, 0.011, 10, 144),
         orbitMat,
       )
       torus.renderOrder = 1
       group.add(torus)
+
+      const trail = createSpiralTrail(isDark)
+      group.add(trail.mesh)
 
       const electron = new THREE.Mesh(electronGeo, electronCoreMat)
       electron.position.set(
@@ -268,6 +476,7 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
         torus,
         radius: spec.radius,
         electron,
+        trail,
         speed: spec.speed,
         angle: spec.initialAngle,
         initialAngle: spec.initialAngle,
@@ -358,8 +567,8 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
 
     nucleusPinGroup.add(pinOuterGlow, pinInnerGlow, pinCore)
 
-    // 4. Decade reference rings while crossing orders of magnitude of empty void
-    const waveGeo = new THREE.TorusGeometry(1, 0.025, 10, 80)
+    // 4. Delicate decade reference rings while crossing orders of magnitude of empty void
+    const waveGeo = new THREE.TorusGeometry(1, 0.011, 10, 96)
     this.waveRings = [0, 0.33, 0.66].map((phaseOffset) => {
       const material = new THREE.MeshBasicMaterial({
         color: style.waveColor,
@@ -373,11 +582,32 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       return { mesh, material, phaseOffset }
     })
 
-    // 5. Continuous-spectrum electromagnetic wave pulses during Maxwell spiral collapse
+    // 5. Outward-propagating transverse EM wavelets + soft final flash for Maxwell collapse
     const radiationGroup = new THREE.Group()
     this.radiationGroup = radiationGroup
     container.add(radiationGroup)
-    this.radiationGeo = new THREE.TorusGeometry(0.2, 0.025, 10, 36)
+    this.waveletGeo = createWavePacketGeometry({
+      length: 0.78,
+      amplitude: 0.082,
+      cycles: WAVELET_CYCLES,
+      tubeRadius: 0.01,
+      samples: 44,
+    })
+
+    const impactFlashMat = new THREE.SpriteMaterial({
+      map: softGlowTex,
+      color: isDark ? 0xfdba74 : 0xea580c,
+      transparent: true,
+      opacity: 0,
+      blending: glowBlending,
+      depthWrite: false,
+    })
+    const impactFlash = new THREE.Sprite(impactFlashMat)
+    impactFlash.visible = false
+    impactFlash.renderOrder = 3
+    container.add(impactFlash)
+    this.impactFlash = impactFlash
+    this.impactFlashMat = impactFlashMat
 
     this.orbitMat = orbitMat
     this.electronCoreMat = electronCoreMat
@@ -395,12 +625,12 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
     this.collapsePhase = 'orbiting'
     this.collapseProgress = 0
     this.radiationCooldown = 0
+    this.impactFlashAge = -1
     this.applyVisualState()
     this.emitCurrentState()
   }
 
   public update(delta: number, elapsed: number): void {
-    // Logarithmic magnification sweep
     if (this.sweeping) {
       const targetLog = this.sweepTarget === 'nucleus' ? MAX_LOG_SCALE : 0
       const direction = targetLog > this.logScale ? 1 : -1
@@ -416,7 +646,6 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       this.emitCurrentState()
     }
 
-    // Maxwell radiative collapse simulation (pulls smoothly back to 1x first if zoomed in)
     if (this.collapsePhase === 'collapsing') {
       if (this.logScale > 0.001) {
         this.logScale = Math.max(0, this.logScale - delta * COLLAPSE_ZOOM_RETURN_RATE)
@@ -428,58 +657,50 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
           this.collapseProgress + delta / COLLAPSE_DURATION_SECONDS,
         )
         const radiusFactor = Math.max(0, 1 - Math.pow(this.collapseProgress, 1.85))
-        const speedBoost = 1 + 6.2 * this.collapseProgress * this.collapseProgress
+        const speedBoost = 1 + 6.0 * this.collapseProgress * this.collapseProgress
 
-        this.cloudGroup?.updateMatrixWorld(true)
         this.radiationCooldown -= delta
-        const shouldEmit = this.radiationCooldown <= 0 && this.collapseProgress < 0.96
+        const shouldEmit = this.radiationCooldown <= 0 && this.collapseProgress < 0.93
         if (shouldEmit) {
           this.radiationCooldown = RADIATION_INTERVAL_SECONDS
         }
 
-        const hue = (0.06 + this.collapseProgress * 0.72) % 1
-        this.tempColor.setHSL(hue, 0.92, this.theme === 'dark' ? 0.64 : 0.44)
+        // Sweep hue continuously from red-amber through cyan to violet (classical continuous spectrum)
+        const hue = (0.04 + this.collapseProgress * 0.72) % 1
+        this.tempColor.setHSL(hue, 0.88, this.theme === 'dark' ? 0.66 : 0.44)
+        const trailMaxAlpha = this.theme === 'dark' ? 0.76 : 0.58
 
         for (const orbit of this.orbits) {
           orbit.angle += delta * orbit.speed * speedBoost
           const r = orbit.radius * radiusFactor
-          orbit.electron.position.set(Math.cos(orbit.angle) * r, Math.sin(orbit.angle) * r, 0)
+          const lx = Math.cos(orbit.angle) * r
+          const ly = Math.sin(orbit.angle) * r
+          orbit.electron.position.set(lx, ly, 0)
           orbit.electron.visible = true
+          pushTrailSample(orbit.trail, lx, ly, this.tempColor, trailMaxAlpha)
+        }
 
-          if (shouldEmit) {
+        if (shouldEmit) {
+          this.cloudGroup?.updateMatrixWorld(true)
+          for (const orbit of this.orbits) {
             orbit.electron.getWorldPosition(this.tempWorldPos)
-            this.spawnRadiationPulse(
-              this.tempWorldPos,
-              orbit.group.rotation,
-              this.tempColor,
-              4.2,
-              0.55,
-            )
+            if (this.tempWorldPos.lengthSq() > 0.04) {
+              this.spawnWavelet(this.tempWorldPos, this.tempColor)
+            }
           }
         }
 
         if (this.cloudGroup) {
-          this.cloudGroup.rotation.y += delta * (0.14 + this.collapseProgress * 0.55)
+          this.cloudGroup.rotation.y += delta * (0.14 + this.collapseProgress * 0.48)
         }
         this.applyVisualState()
 
         if (this.collapseProgress >= 1) {
           this.collapsePhase = 'collapsed'
-          this.tempColor.setHex(this.theme === 'dark' ? 0xfdba74 : 0xea580c)
-          this.spawnRadiationPulse(
-            new THREE.Vector3(0, 0, 0),
-            new THREE.Euler(0, 0, 0),
-            this.tempColor,
-            11,
-            0.78,
-          )
-          this.spawnRadiationPulse(
-            new THREE.Vector3(0, 0, 0),
-            new THREE.Euler(Math.PI * 0.5, 0, 0),
-            this.tempColor,
-            11,
-            0.78,
-          )
+          this.impactFlashAge = 0
+          for (const orbit of this.orbits) {
+            resetTrail(orbit.trail)
+          }
           this.applyVisualState()
           this.emitCurrentState()
         }
@@ -497,19 +718,42 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       this.cloudGroup.rotation.y += delta * 0.14
     }
 
-    // Animate transient Maxwell radiation rings
-    for (let i = this.radiationPulses.length - 1; i >= 0; i--) {
-      const pulse = this.radiationPulses[i]!
-      pulse.age += delta
-      const p = pulse.age / pulse.lifetime
+    // Propagate outward transverse electromagnetic wavelets
+    const maxWaveletOpacity = this.theme === 'dark' ? 0.86 : 0.72
+    for (let i = this.wavelets.length - 1; i >= 0; i--) {
+      const wavelet = this.wavelets[i]!
+      wavelet.age += delta
+      const p = wavelet.age / wavelet.lifetime
       if (p >= 1) {
-        this.radiationGroup?.remove(pulse.mesh)
-        pulse.material.dispose()
-        this.radiationPulses.splice(i, 1)
+        this.radiationGroup?.remove(wavelet.mesh)
+        wavelet.material.dispose()
+        this.wavelets.splice(i, 1)
         continue
       }
-      pulse.mesh.scale.setScalar(0.6 + p * pulse.maxScale)
-      pulse.material.opacity = (1 - p) * (1 - p) * 0.78
+      wavelet.mesh.position
+        .copy(wavelet.origin)
+        .addScaledVector(wavelet.direction, wavelet.age * wavelet.speed)
+      wavelet.mesh.scale.setScalar(0.8 + p * 0.45)
+
+      const fadeIn = smoothstep(0, 0.12, p)
+      const fadeOut = (1 - p) * (1 - p)
+      const uniforms = wavelet.material.uniforms as WavePacketUniforms
+      uniforms.uOpacity.value = fadeIn * fadeOut * maxWaveletOpacity
+      uniforms.uPhase.value += delta * 18
+    }
+
+    // Soft central glow flash upon collapse impact
+    if (this.impactFlash && this.impactFlashMat && this.impactFlashAge >= 0) {
+      this.impactFlashAge += delta
+      const p = this.impactFlashAge / IMPACT_FLASH_DURATION
+      if (p >= 1) {
+        this.impactFlashAge = -1
+        this.impactFlash.visible = false
+      } else {
+        this.impactFlash.visible = true
+        this.impactFlash.scale.setScalar(0.35 + p * 3.1)
+        this.impactFlashMat.opacity = (1 - p) * (1 - p) * (this.theme === 'dark' ? 0.62 : 0.36)
+      }
     }
 
     if (this.nucleusGroup?.visible) {
@@ -519,9 +763,9 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
 
     if (this.nucleusPinGroup?.visible) {
       const isCollapsed = this.collapsePhase === 'collapsed'
-      const baseScale = isCollapsed ? 1.48 : 1
-      const rate = isCollapsed ? 5.6 : 2.3
-      const amp = isCollapsed ? 0.22 : 0.085
+      const baseScale = isCollapsed ? 1.44 : 1
+      const rate = isCollapsed ? 5.2 : 2.3
+      const amp = isCollapsed ? 0.2 : 0.085
       this.nucleusPinGroup.scale.setScalar(baseScale + Math.sin(elapsed * rate) * amp)
     }
   }
@@ -544,12 +788,17 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
     } else if (action.type === 'rutherford:triggerCollapse') {
       this.sweeping = false
       this.sweepTarget = 'nucleus'
-      this.clearRadiationPulses()
+      this.clearWavelets()
+      this.impactFlashAge = -1
+      if (this.impactFlash) {
+        this.impactFlash.visible = false
+      }
       this.collapsePhase = 'collapsing'
       this.collapseProgress = 0
-      this.radiationCooldown = 0
+      this.radiationCooldown = 0.04
       for (const orbit of this.orbits) {
         orbit.electron.visible = true
+        resetTrail(orbit.trail)
       }
       this.applyVisualState()
       this.emitCurrentState()
@@ -570,8 +819,9 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
 
   public setTheme(theme: ThemeMode): void {
     this.theme = theme
+    const isDark = theme === 'dark'
     const style = THEME_STYLES[theme]
-    const glowBlending = theme === 'dark' ? THREE.AdditiveBlending : THREE.NormalBlending
+    const glowBlending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending
 
     if (this.orbitMat) {
       this.orbitMat.color.setHex(style.orbitColor)
@@ -584,6 +834,10 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       this.electronGlowMat.color.setHex(style.electronGlow)
       this.electronGlowMat.blending = glowBlending
       this.electronGlowMat.needsUpdate = true
+    }
+    for (const orbit of this.orbits) {
+      orbit.trail.material.blending = glowBlending
+      orbit.trail.material.needsUpdate = true
     }
     if (this.pinCoreMat) {
       this.pinCoreMat.color.setHex(style.pinCore)
@@ -612,6 +866,11 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       this.nucleusGlowMat.blending = glowBlending
       this.nucleusGlowMat.needsUpdate = true
     }
+    if (this.impactFlashMat) {
+      this.impactFlashMat.color.setHex(isDark ? 0xfdba74 : 0xea580c)
+      this.impactFlashMat.blending = glowBlending
+      this.impactFlashMat.needsUpdate = true
+    }
     for (const wave of this.waveRings) {
       wave.material.color.setHex(style.waveColor)
     }
@@ -627,8 +886,8 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
           label: 'Colapso clássico',
           detail: '~10⁻¹¹ s previstos por Maxwell',
           swatch: 'var(--accent)',
-          offsetX: 60,
-          offsetY: -50,
+          side: 'right',
+          originOffset: [110, -56],
         },
       ]
     }
@@ -644,8 +903,8 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
             label: 'Radiação contínua',
             detail: 'Perda de energia (Maxwell)',
             swatch: 'var(--accent)',
-            radialOut: true,
-            radialDistance: 62,
+            side: 'right',
+            originOffset: [204, -112],
           },
         ]
       }
@@ -659,8 +918,8 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
           label: 'Núcleo (+Z)',
           detail: '< 0,01 px nesta escala',
           swatch: 'var(--accent)',
-          offsetX: 68,
-          offsetY: 64,
+          side: 'left',
+          originOffset: [-168, 118],
         },
       ]
       const lead = this.orbits[0]?.electron
@@ -672,8 +931,8 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
           label: 'Elétron (−)',
           detail: 'Eletrosfera · ~10⁻¹⁰ m',
           swatch: 'var(--swatch-electron)',
-          radialOut: true,
-          radialDistance: 56,
+          side: 'right',
+          originOffset: [216, -122],
         })
       }
       return items
@@ -687,8 +946,8 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
           label: 'Espaço vazio',
           detail: 'Proporção real 1 : 100.000',
           swatch: 'var(--accent)',
-          offsetX: 62,
-          offsetY: -52,
+          side: 'right',
+          originOffset: [108, -56],
         },
       ]
     }
@@ -702,6 +961,7 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
         label: 'Núcleo positivo (+Z)',
         detail: '~10⁻¹⁵ m · sem nêutrons (1911)',
         swatch: 'var(--accent)',
+        side: 'right',
         offsetX: 52,
         offsetY: -46,
       },
@@ -709,17 +969,19 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
   }
 
   public dispose(): void {
-    this.radiationPulses = []
+    this.wavelets = []
     if (this.container) {
       disposeObjectTree(this.container)
       this.container = null
     }
-    this.radiationGeo?.dispose()
-    this.radiationGeo = null
+    this.waveletGeo?.dispose()
+    this.waveletGeo = null
     this.cloudGroup = null
     this.nucleusGroup = null
     this.nucleusPinGroup = null
     this.radiationGroup = null
+    this.impactFlash = null
+    this.impactFlashMat = null
     this.orbitMat = null
     this.electronCoreMat = null
     this.electronGlowMat = null
@@ -748,7 +1010,11 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
     this.collapsePhase = 'orbiting'
     this.collapseProgress = 0
     this.radiationCooldown = 0
-    this.clearRadiationPulses()
+    this.impactFlashAge = -1
+    if (this.impactFlash) {
+      this.impactFlash.visible = false
+    }
+    this.clearWavelets()
     for (const orbit of this.orbits) {
       orbit.angle = orbit.initialAngle
       orbit.electron.position.set(
@@ -758,36 +1024,41 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       )
       orbit.electron.visible = true
       orbit.torus.visible = true
+      resetTrail(orbit.trail)
     }
   }
 
-  private clearRadiationPulses(): void {
-    for (const pulse of this.radiationPulses) {
-      this.radiationGroup?.remove(pulse.mesh)
-      pulse.material.dispose()
+  private clearWavelets(): void {
+    for (const wavelet of this.wavelets) {
+      this.radiationGroup?.remove(wavelet.mesh)
+      wavelet.material.dispose()
     }
-    this.radiationPulses = []
+    this.wavelets = []
   }
 
-  private spawnRadiationPulse(
-    position: THREE.Vector3,
-    rotation: THREE.Euler,
-    color: THREE.Color,
-    maxScale: number,
-    lifetime: number,
-  ): void {
-    if (!this.radiationGroup || !this.radiationGeo) return
-    const material = new THREE.MeshBasicMaterial({
-      color: color.clone(),
-      transparent: true,
-      opacity: 0.78,
-      depthWrite: false,
-    })
-    const mesh = new THREE.Mesh(this.radiationGeo, material)
-    mesh.position.copy(position)
-    mesh.rotation.copy(rotation)
+  private spawnWavelet(position: THREE.Vector3, color: THREE.Color): void {
+    if (!this.radiationGroup || !this.waveletGeo) return
+    this.tempDir.copy(position).normalize()
+    const material = createWavePacketMaterial(
+      color,
+      WAVELET_CYCLES,
+      this.theme === 'dark',
+      0,
+    )
+    const mesh = new THREE.Mesh(this.waveletGeo, material)
+    mesh.position.copy(position).addScaledVector(this.tempDir, 0.24)
+    mesh.quaternion.setFromUnitVectors(UNIT_X, this.tempDir)
+    mesh.renderOrder = 3
     this.radiationGroup.add(mesh)
-    this.radiationPulses.push({ mesh, material, age: 0, lifetime, maxScale })
+    this.wavelets.push({
+      mesh,
+      material,
+      origin: mesh.position.clone(),
+      direction: this.tempDir.clone(),
+      age: 0,
+      lifetime: 0.78,
+      speed: 3.55,
+    })
   }
 
   private applyVisualState(): void {
@@ -801,7 +1072,7 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       if (this.cloudGroup.visible) {
         this.cloudGroup.scale.setScalar(magnification)
         const guideFade =
-          this.collapsePhase === 'collapsing' ? Math.max(0.14, 1 - this.collapseProgress * 1.15) : 1
+          this.collapsePhase === 'collapsing' ? Math.max(0.12, 1 - this.collapseProgress * 1.15) : 1
         this.orbitMat.opacity = style.orbitOpacity * cloudFade * guideFade
         this.electronCoreMat.opacity = cloudFade
         this.electronGlowMat.opacity = style.electronGlowOpacity * cloudFade
@@ -821,7 +1092,7 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       const pinFade = 1 - smoothstep(2.95, 3.95, this.logScale)
       this.nucleusPinGroup.visible = pinFade > 0.01
       if (this.nucleusPinGroup.visible) {
-        const collapseBoost = this.collapsePhase === 'collapsed' ? 1.35 : 1
+        const collapseBoost = this.collapsePhase === 'collapsed' ? 1.32 : 1
         this.pinCoreMat.opacity = 0.96 * pinFade
         this.pinInnerGlowMat.opacity = Math.min(1, style.pinInnerOpacity * collapseBoost) * pinFade
         this.pinOuterGlowMat.opacity = Math.min(0.6, style.pinOuterOpacity * collapseBoost) * pinFade
@@ -836,7 +1107,7 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       wave.mesh.visible = envelope > 0.01
       if (wave.mesh.visible) {
         wave.mesh.scale.setScalar(0.45 * Math.pow(11, cycle))
-        wave.material.opacity = envelope * 0.34
+        wave.material.opacity = envelope * 0.3
       }
     }
   }

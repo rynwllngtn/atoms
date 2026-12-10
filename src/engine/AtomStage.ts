@@ -38,6 +38,28 @@ interface CameraTransition {
   readonly duration: number
 }
 
+interface SmoothedCallout {
+  side: 'left' | 'right'
+  preferredSide: 'left' | 'right'
+  labelX: number
+  labelY: number
+}
+
+interface CalloutDraft {
+  readonly id: string
+  readonly label: string
+  readonly detail?: string
+  readonly swatch?: string
+  readonly anchorX: number
+  readonly anchorY: number
+  readonly side: 'left' | 'right'
+  readonly preferredSide: 'left' | 'right'
+  targetLabelX: number
+  targetLabelY: number
+  readonly stub: number
+  readonly visible: boolean
+}
+
 const THEME_PALETTE: Readonly<
   Record<
     ThemeMode,
@@ -86,8 +108,10 @@ const DEFAULT_MIN_DISTANCE = 2.2
 const DEFAULT_MAX_DISTANCE = 24
 const CAMERA_TRANSITION_SECONDS = 0.48
 const CARD_HORIZONTAL_STUB = 14
-const CARD_ESTIMATED_WIDTH = 148
+const CARD_ESTIMATED_WIDTH = 152
 const CARD_VERTICAL_MARGIN = 26
+const SIDE_FLIP_HYSTERESIS_PX = 56
+const CARD_DEADZONE_PX = 1.4
 
 function easeOutCubic(t: number): number {
   const inv = 1 - t
@@ -118,6 +142,7 @@ export class AtomStage {
   private readonly backgroundColor = new THREE.Color()
   private readonly projOrigin = new THREE.Vector3()
   private readonly projPoint = new THREE.Vector3()
+  private readonly calloutStates = new Map<string, SmoothedCallout>()
   private currentModel: AnyAtomicModel | null = null
   private theme: ThemeMode
   private rafId: number | null = null
@@ -219,6 +244,7 @@ export class AtomStage {
       this.modelRoot.clear()
       this.currentModel = null
     }
+    this.calloutStates.clear()
 
     const nextModel: AtomicModel<TId> = this.factories[id]()
     this.currentModel = nextModel as AnyAtomicModel
@@ -230,7 +256,7 @@ export class AtomStage {
     this.applyCameraPreset(nextModel.defaultCamera, immediateCamera)
     this.scene.updateMatrixWorld(true)
     this.renderer.render(this.scene, this.camera)
-    this.emitProjectedAnnotations()
+    this.emitProjectedAnnotations(0)
   }
 
   public setViewportInsets(insets: ViewportInsets, immediate = false): void {
@@ -248,9 +274,10 @@ export class AtomStage {
     if (this.disposed || this.annotationsEnabled === enabled) return
     this.annotationsEnabled = enabled
     if (!enabled) {
+      this.calloutStates.clear()
       this.callbacks.onAnnotationsUpdate?.([])
     } else {
-      this.emitProjectedAnnotations()
+      this.emitProjectedAnnotations(0)
     }
   }
 
@@ -264,7 +291,7 @@ export class AtomStage {
     this.theme = theme
     this.applyThemeToScene(theme)
     this.currentModel?.setTheme?.(theme)
-    this.emitProjectedAnnotations()
+    this.emitProjectedAnnotations(0)
   }
 
   public resetCamera(): void {
@@ -375,7 +402,7 @@ export class AtomStage {
     this.camera.updateProjectionMatrix()
   }
 
-  private emitProjectedAnnotations(): void {
+  private emitProjectedAnnotations(delta: number): void {
     const listener = this.callbacks.onAnnotationsUpdate
     if (!listener) return
     if (!this.annotationsEnabled || !this.currentModel?.getAnnotations) {
@@ -385,6 +412,7 @@ export class AtomStage {
 
     const raw = this.currentModel.getAnnotations()
     if (raw.length === 0) {
+      this.calloutStates.clear()
       listener([])
       return
     }
@@ -392,19 +420,26 @@ export class AtomStage {
     const w = this.viewportWidth
     const h = this.viewportHeight
     const isCompact = w <= 768
-    const scaleFactor = isCompact ? 0.68 : 1
+    const scaleFactor = isCompact ? 0.62 : 1
     const safeLeft = isCompact ? 8 : 18
     const safeRight = w - (isCompact ? 8 : 18)
     const safeTop = this.currentTopInset + (isCompact ? 12 : 20)
     const safeBottom =
       h - this.currentBottomInset - (isCompact ? 22 : CARD_VERTICAL_MARGIN)
+    const maxSafeBottom = Math.max(safeTop + 10, safeBottom)
+    const estimatedWidth = isCompact ? 116 : CARD_ESTIMATED_WIDTH
+    const stubLen = isCompact ? 9 : CARD_HORIZONTAL_STUB
+    const minGapY = isCompact ? 34 : 44
 
     this.projOrigin.set(0, 0, 0).project(this.camera)
     const originX = (this.projOrigin.x * 0.5 + 0.5) * w
     const originY = (-this.projOrigin.y * 0.5 + 0.5) * h
 
-    const projected: ProjectedAnnotation[] = []
+    const activeIds = new Set<string>()
+    const drafts: CalloutDraft[] = []
+
     for (const item of raw) {
+      activeIds.add(item.id)
       const [wx, wy, wz] = item.worldPos
       this.projPoint.set(wx, wy, wz).project(this.camera)
       const inDepth = this.projPoint.z >= -1 && this.projPoint.z <= 1
@@ -417,61 +452,139 @@ export class AtomStage {
         anchorY >= this.currentTopInset - 4 &&
         anchorY <= h - this.currentBottomInset + 4
 
+      let baseX: number
+      let baseY: number
       let dx: number
       let dy: number
-      if (item.radialOut) {
-        const vx = anchorX - originX
-        const vy = anchorY - originY
-        const len = Math.hypot(vx, vy)
-        const dist = (item.radialDistance ?? 58) * scaleFactor
-        if (len > 1) {
-          dx = (vx / len) * dist
-          dy = (vy / len) * dist * 0.78
-        } else {
-          dx = dist
-          dy = -dist * 0.65
-        }
+      if (item.originOffset) {
+        baseX = originX
+        baseY = originY
+        dx = item.originOffset[0] * scaleFactor
+        dy = item.originOffset[1] * scaleFactor
       } else {
+        if (item.cardWorldPos) {
+          const [cx, cy, cz] = item.cardWorldPos
+          this.projPoint.set(cx, cy, cz).project(this.camera)
+          baseX = (this.projPoint.x * 0.5 + 0.5) * w
+          baseY = (-this.projPoint.y * 0.5 + 0.5) * h
+        } else {
+          baseX = anchorX
+          baseY = anchorY
+        }
         dx = (item.offsetX ?? 54) * scaleFactor
         dy = (item.offsetY ?? -42) * scaleFactor
       }
 
-      const estimatedWidth = isCompact ? 116 : CARD_ESTIMATED_WIDTH
-      let align: 'left' | 'right' = dx >= 0 ? 'left' : 'right'
-      if (align === 'left' && anchorX + dx + CARD_HORIZONTAL_STUB + estimatedWidth > safeRight) {
-        dx = -Math.abs(dx)
-        align = 'right'
-      } else if (
-        align === 'right' &&
-        anchorX + dx - CARD_HORIZONTAL_STUB - estimatedWidth < safeLeft
-      ) {
-        dx = Math.abs(dx)
-        align = 'left'
+      const absDx = Math.abs(dx)
+      const preferredSide: 'left' | 'right' = item.side ?? (dx >= 0 ? 'right' : 'left')
+      const rightEdge = baseX + absDx + stubLen + estimatedWidth
+      const leftEdge = baseX - absDx - stubLen - estimatedWidth
+      const fitsRight = rightEdge <= safeRight
+      const fitsLeft = leftEdge >= safeLeft
+
+      const prev = this.calloutStates.get(item.id)
+      let side: 'left' | 'right'
+      if (!prev || prev.preferredSide !== preferredSide) {
+        if (preferredSide === 'right') {
+          side = fitsRight || !fitsLeft ? 'right' : 'left'
+        } else {
+          side = fitsLeft || !fitsRight ? 'left' : 'right'
+        }
+      } else if (prev.side === 'right') {
+        side =
+          rightEdge > safeRight + SIDE_FLIP_HYSTERESIS_PX && fitsLeft ? 'left' : 'right'
+      } else {
+        side =
+          leftEdge < safeLeft - SIDE_FLIP_HYSTERESIS_PX && fitsRight ? 'right' : 'left'
       }
 
-      const kneeX = clamp(
-        anchorX + dx,
-        safeLeft + (align === 'right' ? estimatedWidth * 0.45 : 6),
-        safeRight - (align === 'left' ? estimatedWidth * 0.45 : 6),
-      )
-      const kneeY = clamp(anchorY + dy, safeTop, Math.max(safeTop + 10, safeBottom))
-      const stub = (isCompact ? 9 : CARD_HORIZONTAL_STUB) * (align === 'left' ? 1 : -1)
-      const labelX = kneeX + stub
-      const labelY = kneeY
+      const dir = side === 'right' ? 1 : -1
+      const minLabelX = side === 'right' ? safeLeft + stubLen + 8 : safeLeft + estimatedWidth
+      const maxLabelX = side === 'right' ? safeRight - estimatedWidth : safeRight - stubLen - 8
+      const clampedLabelX =
+        minLabelX <= maxLabelX
+          ? clamp(baseX + dir * (absDx + stubLen), minLabelX, maxLabelX)
+          : (minLabelX + maxLabelX) * 0.5
+      const clampedLabelY = clamp(baseY + dy, safeTop, maxSafeBottom)
 
-      projected.push({
+      drafts.push({
         id: item.id,
         label: item.label,
         detail: item.detail,
         swatch: item.swatch,
         anchorX,
         anchorY,
-        kneeX,
-        kneeY,
+        side,
+        preferredSide,
+        targetLabelX: clampedLabelX,
+        targetLabelY: clampedLabelY,
+        stub: stubLen * dir,
+        visible: inBounds,
+      })
+    }
+
+    // Separate cards vertically per side so adjacent labels remain readable on 4:3 screens
+    for (const side of ['left', 'right'] as const) {
+      const group = drafts
+        .filter((draft) => draft.visible && draft.side === side)
+        .sort((a, b) => a.targetLabelY - b.targetLabelY)
+      for (let i = 1; i < group.length; i++) {
+        const above = group[i - 1]!
+        const current = group[i]!
+        if (current.targetLabelY - above.targetLabelY < minGapY) {
+          current.targetLabelY = Math.min(maxSafeBottom, above.targetLabelY + minGapY)
+        }
+      }
+      for (let i = group.length - 2; i >= 0; i--) {
+        const current = group[i]!
+        const below = group[i + 1]!
+        if (below.targetLabelY - current.targetLabelY < minGapY) {
+          current.targetLabelY = Math.max(safeTop, below.targetLabelY - minGapY)
+        }
+      }
+    }
+
+    for (const id of this.calloutStates.keys()) {
+      if (!activeIds.has(id)) {
+        this.calloutStates.delete(id)
+      }
+    }
+
+    const cardDamp = delta > 0 ? 1 - Math.exp(-delta * 9.5) : 1
+    const projected: ProjectedAnnotation[] = []
+
+    for (const draft of drafts) {
+      const prev = this.calloutStates.get(draft.id)
+      let labelX = draft.targetLabelX
+      let labelY = draft.targetLabelY
+
+      if (prev && delta > 0 && prev.side === draft.side) {
+        const diffX = draft.targetLabelX - prev.labelX
+        const diffY = draft.targetLabelY - prev.labelY
+        labelX = Math.abs(diffX) > CARD_DEADZONE_PX ? prev.labelX + diffX * cardDamp : prev.labelX
+        labelY = Math.abs(diffY) > CARD_DEADZONE_PX ? prev.labelY + diffY * cardDamp : prev.labelY
+      }
+
+      this.calloutStates.set(draft.id, {
+        side: draft.side,
+        preferredSide: draft.preferredSide,
         labelX,
         labelY,
-        align,
-        visible: inBounds,
+      })
+
+      projected.push({
+        id: draft.id,
+        label: draft.label,
+        detail: draft.detail,
+        swatch: draft.swatch,
+        anchorX: draft.anchorX,
+        anchorY: draft.anchorY,
+        kneeX: labelX - draft.stub,
+        kneeY: labelY,
+        labelX,
+        labelY,
+        align: draft.side === 'right' ? 'left' : 'right',
+        visible: draft.visible,
       })
     }
 
@@ -548,7 +661,7 @@ export class AtomStage {
     this.controls.update()
     this.scene.updateMatrixWorld(true)
     this.renderer.render(this.scene, this.camera)
-    this.emitProjectedAnnotations()
+    this.emitProjectedAnnotations(delta)
   }
 
   private readonly handleResize = (): void => {

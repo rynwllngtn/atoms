@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import { useAtomStage } from '@/composables/useAtomStage'
 import {
-  BOHR_SPECTRAL_LINES,
   type BohrLevel,
   type DaltonPhase,
   type ModelId,
@@ -33,9 +32,8 @@ const thomsonLayouts: readonly {
   readonly label: string
   readonly title: string
 }[] = [
-  { id: 'volumetric', label: 'Anéis 3D', title: 'Anéis concêntricos girantes em camadas 3D (Thomson, 1904)' },
-  { id: 'coplanar', label: 'Plano 1904', title: 'Anéis concêntricos no plano original do artigo de 1904' },
-  { id: 'static', label: 'Estático', title: 'Visão popular didática: esferas encrustadas no volume' },
+  { id: 'static', label: 'Pudim clássico', title: 'Representação popular didática: elétrons incrustados no volume' },
+  { id: 'rings', label: 'Modelo 1904', title: 'Modelo publicado por J. J. Thomson (1904): anéis concêntricos girantes' },
 ]
 
 const bohrLevels: readonly BohrLevel[] = [1, 2, 3, 4]
@@ -110,14 +108,6 @@ const bohrTransitionSummary = computed(() => {
   }
 })
 
-function isLineEmitted(key: string): boolean {
-  return modelStates.bohr.emittedKeys.includes(key)
-}
-
-function isLineCurrent(key: string): boolean {
-  return modelStates.bohr.lastTransition?.key === key
-}
-
 function onRutherfordInput(event: Event): void {
   const target = event.target as HTMLInputElement
   const parsed = Number.parseFloat(target.value)
@@ -155,15 +145,6 @@ function onRutherfordInput(event: Event): void {
       >
         <span>Calórico (1808)</span>
         <span class="state-dot" aria-hidden="true" />
-      </button>
-
-      <button
-        type="button"
-        class="primary-chip"
-        @click="dispatch({ type: 'primary' })"
-      >
-        <span>Avançar</span>
-        <kbd class="kbd-key btn-kbd">Espaço</kbd>
       </button>
     </template>
 
@@ -203,8 +184,7 @@ function onRutherfordInput(event: Event): void {
         class="primary-chip"
         @click="dispatch({ type: 'thomson:togglePause' })"
       >
-        <span>{{ modelStates.thomson.paused ? 'Retomar' : 'Pausar' }}</span>
-        <kbd class="kbd-key btn-kbd">Espaço</kbd>
+        {{ modelStates.thomson.paused ? 'Retomar' : 'Pausar' }}
       </button>
     </template>
 
@@ -240,8 +220,7 @@ function onRutherfordInput(event: Event): void {
         class="primary-chip"
         @click="dispatch({ type: 'rutherford:toggleSweep' })"
       >
-        <span>{{ rutherfordSweepLabel }}</span>
-        <kbd class="kbd-key btn-kbd">Espaço</kbd>
+        {{ rutherfordSweepLabel }}
       </button>
 
       <button
@@ -291,51 +270,6 @@ function onRutherfordInput(event: Event): void {
       </div>
 
       <span class="mono-badge">{{ bohrEnergyText }}</span>
-
-      <span class="ctrl-sep" aria-hidden="true" />
-
-      <div class="spectrum-wrap">
-        <div class="spectrum-bar" role="group" aria-label="Linhas espectrais do hidrogênio">
-          <span class="spec-divider" style="left: 38%" aria-hidden="true" />
-          <span class="spec-divider" style="left: 82%" aria-hidden="true" />
-          <button
-            v-for="line in BOHR_SPECTRAL_LINES"
-            :key="line.key"
-            type="button"
-            class="spec-hit"
-            :class="{
-              'is-lit': isLineEmitted(line.key),
-              'is-current': isLineCurrent(line.key),
-            }"
-            :style="{
-              left: `${line.stripPosition * 100}%`,
-              '--line-color': line.darkHex,
-            }"
-            :title="`Emitir ${line.high} → ${line.low} (${line.wavelengthNm} nm · ${line.series})`"
-            :aria-label="`Emitir transição de n=${line.high} para n=${line.low}, ${line.wavelengthNm} nanômetros`"
-            @click="dispatch({ type: 'bohr:emitPair', high: line.high, low: line.low })"
-          />
-        </div>
-        <button
-          v-if="modelStates.bohr.emittedKeys.length > 0"
-          type="button"
-          class="clear-spec-btn"
-          title="Limpar espectro registrado"
-          aria-label="Limpar espectro registrado"
-          @click="dispatch({ type: 'bohr:clearSpectrum' })"
-        >
-          ×
-        </button>
-      </div>
-
-      <button
-        type="button"
-        class="primary-chip"
-        @click="dispatch({ type: 'primary' })"
-      >
-        <span>Saltar</span>
-        <kbd class="kbd-key btn-kbd">Espaço</kbd>
-      </button>
     </template>
 
     <!-- QUANTUM -->
@@ -366,15 +300,6 @@ function onRutherfordInput(event: Event): void {
       >
         <span>Corte z ≤ 0</span>
         <span class="state-dot" aria-hidden="true" />
-      </button>
-
-      <button
-        type="button"
-        class="primary-chip"
-        @click="dispatch({ type: 'primary' })"
-      >
-        <span>Próximo</span>
-        <kbd class="kbd-key btn-kbd">Espaço</kbd>
       </button>
     </template>
   </div>
@@ -505,15 +430,6 @@ function onRutherfordInput(event: Event): void {
   filter: brightness(1.08);
 }
 
-.btn-kbd {
-  height: 1rem;
-  padding: 0 0.24rem;
-  background: rgba(0, 0, 0, 0.18);
-  border-color: rgba(255, 255, 255, 0.26);
-  font-size: 0.57rem;
-  color: inherit;
-}
-
 .hazard-chip {
   height: 32px;
   padding: 0 0.62rem;
@@ -600,93 +516,6 @@ function onRutherfordInput(event: Event): void {
   color: var(--text-muted);
 }
 
-.spectrum-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.spectrum-bar {
-  position: relative;
-  width: 136px;
-  height: 28px;
-  border-radius: 5px;
-  background: linear-gradient(90deg, #060612 0%, #050814 38%, #04070e 82%, #110609 100%);
-  border: 1px solid var(--border-strong);
-  overflow: hidden;
-}
-
-.spec-divider {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  border-left: 1px dashed rgba(148, 163, 184, 0.28);
-  pointer-events: none;
-}
-
-.spec-hit {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 22px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  transform: translateX(-50%);
-}
-
-.spec-hit::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 50%;
-  width: 2px;
-  transform: translateX(-50%);
-  border-radius: 1px;
-  background: var(--line-color);
-  opacity: 0.3;
-  transition: opacity 0.16s ease, width 0.16s ease, box-shadow 0.16s ease;
-}
-
-.spec-hit:hover::after {
-  opacity: 0.88;
-  width: 3px;
-}
-
-.spec-hit.is-lit::after {
-  opacity: 0.96;
-  width: 3px;
-  box-shadow: 0 0 8px var(--line-color);
-}
-
-.spec-hit.is-current::after {
-  opacity: 1;
-  width: 4px;
-  box-shadow: 0 0 10px var(--line-color), 0 0 2px #ffffff;
-}
-
-.clear-spec-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 28px;
-  padding: 0;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  font-size: 0.88rem;
-  line-height: 1;
-  color: var(--text-muted);
-}
-
-.clear-spec-btn:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
 .transition-pill {
   position: absolute;
   left: 50%;
@@ -726,17 +555,12 @@ function onRutherfordInput(event: Event): void {
 }
 
 @media (max-width: 960px) and (min-width: 769px) {
-  .mono-meta,
-  .btn-kbd {
+  .mono-meta {
     display: none;
   }
 
   .slider-wrap {
     width: 112px;
-  }
-
-  .spectrum-bar {
-    width: 108px;
   }
 
   .seg-btn {
@@ -755,8 +579,7 @@ function onRutherfordInput(event: Event): void {
     white-space: normal;
   }
 
-  .ctrl-sep,
-  .btn-kbd {
+  .ctrl-sep {
     display: none;
   }
 
@@ -804,16 +627,6 @@ function onRutherfordInput(event: Event): void {
 
   .mono-badge {
     text-align: left;
-  }
-
-  .spectrum-wrap {
-    width: 100%;
-  }
-
-  .spectrum-bar {
-    flex: 1;
-    width: auto;
-    height: 32px;
   }
 
   .transition-pill {

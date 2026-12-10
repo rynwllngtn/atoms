@@ -76,92 +76,6 @@ const {
             </Transition>
           </RouterView>
         </div>
-
-        <span class="dock-sep" aria-hidden="true" />
-
-        <div class="dock-utils" role="group" aria-label="Ações de visualização">
-          <button
-            type="button"
-            class="util-btn"
-            :class="{ 'is-active': annotationsVisible }"
-            :aria-pressed="annotationsVisible"
-            :title="annotationsVisible ? 'Ocultar rótulos 3D (L)' : 'Mostrar rótulos 3D (L)'"
-            @click="toggleAnnotations"
-          >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
-              <circle cx="7" cy="7" r="1" fill="currentColor" />
-            </svg>
-            <span class="util-key">L</span>
-          </button>
-
-          <button
-            type="button"
-            class="util-btn"
-            title="Resetar câmera (R)"
-            aria-label="Resetar posição e zoom da câmera"
-            @click="resetCamera"
-          >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-              <path d="M3 3v5h5" />
-            </svg>
-            <span class="util-key">R</span>
-          </button>
-
-          <button
-            type="button"
-            class="util-btn util-icon-only"
-            :title="theme === 'dark' ? 'Ativar modo claro' : 'Ativar modo escuro'"
-            :aria-label="theme === 'dark' ? 'Alternar para modo claro' : 'Alternar para modo escuro'"
-            @click="toggleTheme"
-          >
-            <svg
-              v-if="theme === 'dark'"
-              viewBox="0 0 24 24"
-              width="14"
-              height="14"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
-            </svg>
-            <svg
-              v-else
-              viewBox="0 0 24 24"
-              width="14"
-              height="14"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            class="util-btn"
-            title="Ocultar interface (H)"
-            aria-label="Ocultar interface"
-            @click="toggleHud"
-          >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
-              <path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
-              <line x1="2" x2="22" y1="2" y2="22" />
-            </svg>
-            <span class="util-key">H</span>
-          </button>
-        </div>
       </section>
     </div>
 
@@ -220,13 +134,6 @@ const {
               <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
             </svg>
           </button>
-          <button type="button" class="mini-btn" aria-label="Ocultar interface" @click="toggleHud">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
-              <path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
-              <line x1="2" x2="22" y1="2" y2="22" />
-            </svg>
-          </button>
         </div>
       </div>
 
@@ -245,7 +152,7 @@ const {
         v-if="!hudVisible"
         type="button"
         class="restore-btn"
-        title="Mostrar interface (H)"
+        title="Mostrar interface"
         aria-label="Mostrar interface"
         @click="toggleHud"
       >
@@ -253,7 +160,6 @@ const {
           <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
           <circle cx="12" cy="12" r="3" />
         </svg>
-        <kbd class="kbd-key">H</kbd>
       </button>
     </Transition>
   </main>
@@ -349,9 +255,8 @@ const {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
-  min-height: 48px;
-  padding: 0.38rem 0.48rem 0.38rem 0.56rem;
+  min-height: 46px;
+  padding: 0.38rem 0.5rem;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--rail-bg);
@@ -366,67 +271,16 @@ const {
   min-width: 0;
 }
 
-.dock-sep {
-  width: 1px;
-  height: 24px;
-  background: var(--rule);
-  flex-shrink: 0;
-}
-
-.dock-utils {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-}
-
-.util-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.22rem;
-  height: 32px;
-  padding: 0 0.44rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-
-.util-icon-only {
-  width: 32px;
-  padding: 0;
-}
-
-.util-btn:hover {
-  background: var(--surface-hover);
-  border-color: var(--border);
-  color: var(--text-primary);
-}
-
-.util-btn.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-
-.util-key {
-  font-family: var(--font-mono);
-  font-size: 0.58rem;
-  font-weight: 700;
-  opacity: 0.78;
-}
-
 .restore-btn {
   position: fixed;
   left: max(12px, env(safe-area-inset-left));
   bottom: max(12px, env(safe-area-inset-bottom));
   display: inline-flex;
   align-items: center;
-  gap: 0.34rem;
+  justify-content: center;
+  width: 34px;
   height: 34px;
-  padding: 0 0.54rem;
+  padding: 0;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface);
@@ -538,17 +392,7 @@ const {
 }
 
 @media (max-width: 920px) and (min-width: 769px) {
-  .util-key {
-    display: none;
-  }
-
-  .util-btn {
-    width: 30px;
-    padding: 0;
-  }
-
   .bottom-dock {
-    gap: 0.4rem;
     padding: 0.34rem 0.42rem;
   }
 }
