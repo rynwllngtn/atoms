@@ -9,10 +9,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "three": "^0.187.0",
     "vue": "^3.5.42",
     "vue-router": "^5.3.1"
   },
   "devDependencies": {
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-vue": "^6.0.8",
     "@vue/tsconfig": "^0.9.1",
     "typescript": "~6.0.0",

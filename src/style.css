@@ -1,0 +1,258 @@
+:root {
+  color-scheme: dark;
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif;
+  --font-sans: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial,
+    sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
+
+  --sidebar-width: 264px;
+  --radius-sm: 4px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+
+  --stage-bg: #050811;
+  --rail-bg: rgba(8, 13, 24, 0.91);
+  --surface: rgba(11, 17, 31, 0.86);
+  --surface-subtle: rgba(148, 163, 184, 0.08);
+  --surface-hover: rgba(148, 163, 184, 0.14);
+  --border: rgba(148, 163, 184, 0.2);
+  --border-strong: rgba(148, 163, 184, 0.38);
+  --rule: rgba(148, 163, 184, 0.15);
+
+  --text-primary: #f3f5f8;
+  --text-secondary: #c2cbd8;
+  --text-muted: #8492a6;
+
+  --accent: #e5a443;
+  --accent-text: #f3be6b;
+  --accent-soft: rgba(229, 164, 67, 0.16);
+  --accent-glow: rgba(229, 164, 67, 0.09);
+  --accent-contrast: #070b14;
+
+  --danger-border: rgba(251, 146, 60, 0.55);
+  --danger-bg: rgba(234, 88, 12, 0.16);
+  --danger-text: #fdba74;
+
+  --vignette-edge: rgba(2, 4, 10, 0.62);
+  --backdrop: rgba(3, 6, 14, 0.72);
+  --shadow-float: 0 12px 30px rgba(0, 0, 0, 0.45);
+
+  --swatch-carbon: #475569;
+  --swatch-oxygen: #ef4444;
+  --swatch-hydrogen: #f1f5f9;
+  --swatch-positive: #f06584;
+  --swatch-electron: #38bdf8;
+  --swatch-phase-pos: #22d3ee;
+  --swatch-phase-neg: #fb7185;
+}
+
+/* Distinct historical signature accents per route (dark theme) */
+:root[data-model='dalton'] {
+  --accent: #e5a443;
+  --accent-text: #f3be6b;
+  --accent-soft: rgba(229, 164, 67, 0.16);
+  --accent-glow: rgba(229, 164, 67, 0.09);
+}
+
+:root[data-model='thomson'] {
+  --accent: #f06584;
+  --accent-text: #fda4af;
+  --accent-soft: rgba(240, 101, 132, 0.17);
+  --accent-glow: rgba(240, 101, 132, 0.09);
+}
+
+:root[data-model='rutherford'] {
+  --accent: #f58231;
+  --accent-text: #fdba74;
+  --accent-soft: rgba(245, 130, 49, 0.17);
+  --accent-glow: rgba(245, 130, 49, 0.09);
+}
+
+:root[data-model='bohr'] {
+  --accent: #22c7e0;
+  --accent-text: #67e8f9;
+  --accent-soft: rgba(34, 199, 224, 0.17);
+  --accent-glow: rgba(34, 199, 224, 0.09);
+}
+
+:root[data-model='quantum'] {
+  --accent: #818cf8;
+  --accent-text: #a5b4fc;
+  --accent-soft: rgba(129, 140, 248, 0.18);
+  --accent-glow: rgba(129, 140, 248, 0.1);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --stage-bg: #edeff2;
+  --rail-bg: rgba(250, 250, 249, 0.95);
+  --surface: rgba(255, 255, 255, 0.92);
+  --surface-subtle: rgba(15, 23, 42, 0.055);
+  --surface-hover: rgba(15, 23, 42, 0.1);
+  --border: rgba(15, 23, 42, 0.15);
+  --border-strong: rgba(15, 23, 42, 0.32);
+  --rule: rgba(15, 23, 42, 0.12);
+
+  --text-primary: #111827;
+  --text-secondary: #374151;
+  --text-muted: #526071;
+  --accent-contrast: #ffffff;
+
+  --danger-border: rgba(194, 65, 12, 0.45);
+  --danger-bg: rgba(234, 88, 12, 0.1);
+  --danger-text: #9a3412;
+
+  --vignette-edge: rgba(15, 23, 42, 0.11);
+  --backdrop: rgba(15, 23, 42, 0.42);
+  --shadow-float: 0 10px 26px rgba(15, 23, 42, 0.12);
+
+  --swatch-carbon: #1e293b;
+  --swatch-oxygen: #dc2626;
+  --swatch-hydrogen: #0284c7;
+  --swatch-positive: #e11d48;
+  --swatch-electron: #0369a1;
+  --swatch-phase-pos: #0369a1;
+  --swatch-phase-neg: #be123c;
+}
+
+/* Distinct historical signature accents per route (light theme) */
+:root[data-theme='light'][data-model='dalton'] {
+  --accent: #b45309;
+  --accent-text: #92400e;
+  --accent-soft: rgba(180, 83, 9, 0.12);
+  --accent-glow: rgba(180, 83, 9, 0.06);
+}
+
+:root[data-theme='light'][data-model='thomson'] {
+  --accent: #be123c;
+  --accent-text: #9f1239;
+  --accent-soft: rgba(190, 18, 60, 0.11);
+  --accent-glow: rgba(190, 18, 60, 0.05);
+}
+
+:root[data-theme='light'][data-model='rutherford'] {
+  --accent: #c2410c;
+  --accent-text: #9a3412;
+  --accent-soft: rgba(194, 65, 12, 0.11);
+  --accent-glow: rgba(194, 65, 12, 0.05);
+}
+
+:root[data-theme='light'][data-model='bohr'] {
+  --accent: #0e7490;
+  --accent-text: #155e75;
+  --accent-soft: rgba(14, 116, 144, 0.12);
+  --accent-glow: rgba(14, 116, 144, 0.05);
+}
+
+:root[data-theme='light'][data-model='quantum'] {
+  --accent: #4338ca;
+  --accent-text: #3730a3;
+  --accent-soft: rgba(67, 56, 202, 0.12);
+  --accent-glow: rgba(67, 56, 202, 0.06);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--stage-bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.kbd-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.2rem;
+  height: 1.2rem;
+  padding: 0 0.28rem;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.swatch {
+  display: inline-block;
+  width: 0.56rem;
+  height: 0.56rem;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.48);
+  flex-shrink: 0;
+}
+
+/* Thin discreet sidebar scrollbars when dossier or compact mobile sheet overflows */
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.thin-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+
+/* SPA transition between model plate contents */
+.plate-swap-enter-active,
+.plate-swap-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.plate-swap-enter-from {
+  opacity: 0;
+  transform: translateY(5px);
+}
+
+.plate-swap-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.fade-fast-enter-active,
+.fade-fast-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.fade-fast-enter-from,
+.fade-fast-leave-to {
+  opacity: 0;
+}
