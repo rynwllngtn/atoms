@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { disposeObjectTree } from '@/engine/dispose'
+import { createRadialGlowTexture } from '@/engine/textures'
 import type {
   AtomicModel,
   CameraPreset,
@@ -7,6 +8,7 @@ import type {
   ModelMountContext,
   RutherfordCollapsePhase,
   RutherfordState,
+  SceneAnnotation,
   ThemeMode,
 } from '@/engine/types'
 
@@ -60,39 +62,63 @@ const THEME_STYLES: Readonly<
     ThemeMode,
     {
       readonly orbitColor: number
-      readonly electronColor: number
-      readonly electronEmissive: number
+      readonly orbitOpacity: number
+      readonly electronCore: number
+      readonly electronGlow: number
+      readonly electronGlowOpacity: number
+      readonly pinCore: number
+      readonly pinInnerGlow: number
+      readonly pinOuterGlow: number
+      readonly pinInnerOpacity: number
+      readonly pinOuterOpacity: number
       readonly nucleusPrimary: number
       readonly nucleusSecondary: number
       readonly nucleusEmissive: number
-      readonly reticleColor: number
+      readonly nucleusGlowOpacity: number
       readonly waveColor: number
     }
   >
 > = {
   dark: {
     orbitColor: 0x38bdf8,
-    electronColor: 0x7dd3fc,
-    electronEmissive: 0x0284c7,
+    orbitOpacity: 0.46,
+    electronCore: 0xe0f2fe,
+    electronGlow: 0x38bdf8,
+    electronGlowOpacity: 0.56,
+    pinCore: 0xfff7ed,
+    pinInnerGlow: 0xf97316,
+    pinOuterGlow: 0xfb923c,
+    pinInnerOpacity: 0.62,
+    pinOuterOpacity: 0.2,
     nucleusPrimary: 0xf97316,
     nucleusSecondary: 0xfb923c,
     nucleusEmissive: 0x7c2d12,
-    reticleColor: 0xfb923c,
+    nucleusGlowOpacity: 0.28,
     waveColor: 0x475569,
   },
   light: {
     orbitColor: 0x0284c7,
-    electronColor: 0x0369a1,
-    electronEmissive: 0x082f49,
+    orbitOpacity: 0.42,
+    electronCore: 0x0369a1,
+    electronGlow: 0x0284c7,
+    electronGlowOpacity: 0.36,
+    pinCore: 0xc2410c,
+    pinInnerGlow: 0xea580c,
+    pinOuterGlow: 0xf97316,
+    pinInnerOpacity: 0.44,
+    pinOuterOpacity: 0.16,
     nucleusPrimary: 0xea580c,
     nucleusSecondary: 0xc2410c,
     nucleusEmissive: 0x431407,
-    reticleColor: 0xc2410c,
+    nucleusGlowOpacity: 0.16,
     waveColor: 0x64748b,
   },
 }
 
-function buildPositiveChargeCluster(): readonly { readonly pos: THREE.Vector3; readonly bright: boolean }[] {
+function buildPositiveChargeCluster(): readonly {
+  readonly pos: THREE.Vector3
+  readonly bright: boolean
+}[] {
   const goldenAngle = Math.PI * (3 - Math.sqrt(5))
   const lobes: { pos: THREE.Vector3; bright: boolean }[] = [
     { pos: new THREE.Vector3(0, 0, 0), bright: true },
@@ -124,14 +150,14 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 /**
  * Rutherford nuclear model (1911): true 100,000:1 logarithmic magnification from
- * electron cloud (~10^-10 m) to a cohesive positive charge core (+Z, without
- * anachronistic 1932 neutrons at ~10^-15 m), plus an interactive simulation of
- * Maxwell's classical radiative spiral collapse.
+ * delicate pinpoint electrons and a whisper-subtle central nuclear spark (~10^-10 m)
+ * down to a cohesive positive charge core (+Z, pre-neutron 1911 at ~10^-15 m),
+ * plus an interactive simulation of Maxwell's classical radiative spiral collapse.
  */
 export class RutherfordModel implements AtomicModel<'rutherford'> {
   public readonly id = 'rutherford' as const
   public readonly defaultCamera: CameraPreset = {
-    position: [0, 1.25, 9.0],
+    position: [0, 1.15, 8.8],
     target: [0, 0, 0],
   }
   public readonly minDistance = 4.2
@@ -140,15 +166,19 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
   private container: THREE.Group | null = null
   private cloudGroup: THREE.Group | null = null
   private nucleusGroup: THREE.Group | null = null
-  private reticleGroup: THREE.Group | null = null
+  private nucleusPinGroup: THREE.Group | null = null
   private radiationGroup: THREE.Group | null = null
   private radiationGeo: THREE.TorusGeometry | null = null
 
   private orbitMat: THREE.MeshStandardMaterial | null = null
-  private electronMat: THREE.MeshStandardMaterial | null = null
+  private electronCoreMat: THREE.MeshBasicMaterial | null = null
+  private electronGlowMat: THREE.SpriteMaterial | null = null
+  private pinCoreMat: THREE.MeshBasicMaterial | null = null
+  private pinInnerGlowMat: THREE.SpriteMaterial | null = null
+  private pinOuterGlowMat: THREE.SpriteMaterial | null = null
   private nucleusPrimaryMat: THREE.MeshStandardMaterial | null = null
   private nucleusSecondaryMat: THREE.MeshStandardMaterial | null = null
-  private reticleMat: THREE.MeshBasicMaterial | null = null
+  private nucleusGlowMat: THREE.SpriteMaterial | null = null
 
   private orbits: OrbitEntry[] = []
   private waveRings: ScaleWaveRing[] = []
@@ -174,8 +204,10 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
     root.add(container)
 
     const style = THEME_STYLES[context.theme]
+    const glowBlending = context.theme === 'dark' ? THREE.AdditiveBlending : THREE.NormalBlending
+    const softGlowTex = createRadialGlowTexture(0.06, 0.32, 128)
 
-    // 1. Electron orbits built with thick TorusGeometry (never 1px THREE.Line)
+    // 1. Delicate torus orbits (projector-safe thickness) with pinpoint glowing electrons
     const cloudGroup = new THREE.Group()
     this.cloudGroup = cloudGroup
     container.add(cloudGroup)
@@ -183,41 +215,53 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
     const orbitMat = new THREE.MeshStandardMaterial({
       color: style.orbitColor,
       emissive: style.orbitColor,
-      emissiveIntensity: 0.25,
-      roughness: 0.35,
-      metalness: 0.1,
+      emissiveIntensity: 0.18,
+      roughness: 0.4,
+      metalness: 0.08,
       transparent: true,
-      opacity: 0.8,
+      opacity: style.orbitOpacity,
+      depthWrite: false,
     })
-    const electronMat = new THREE.MeshStandardMaterial({
-      color: style.electronColor,
-      emissive: style.electronEmissive,
-      emissiveIntensity: 0.85,
-      roughness: 0.2,
-      metalness: 0.1,
+    const electronCoreMat = new THREE.MeshBasicMaterial({
+      color: style.electronCore,
       transparent: true,
       opacity: 1,
     })
-    const electronGeo = new THREE.SphereGeometry(0.16, 24, 18)
+    const electronGlowMat = new THREE.SpriteMaterial({
+      map: softGlowTex,
+      color: style.electronGlow,
+      transparent: true,
+      opacity: style.electronGlowOpacity,
+      blending: glowBlending,
+      depthWrite: false,
+    })
+    const electronGeo = new THREE.SphereGeometry(0.056, 20, 16)
 
     this.orbits = ORBIT_SPECS.map((spec) => {
       const group = new THREE.Group()
       group.rotation.set(spec.rotX, spec.rotY, spec.rotZ)
 
       const torus = new THREE.Mesh(
-        new THREE.TorusGeometry(spec.radius, 0.03, 14, 128),
+        new THREE.TorusGeometry(spec.radius, 0.025, 14, 128),
         orbitMat,
       )
+      torus.renderOrder = 1
       group.add(torus)
 
-      const electron = new THREE.Mesh(electronGeo, electronMat)
+      const electron = new THREE.Mesh(electronGeo, electronCoreMat)
       electron.position.set(
         Math.cos(spec.initialAngle) * spec.radius,
         Math.sin(spec.initialAngle) * spec.radius,
         0,
       )
-      group.add(electron)
+      electron.renderOrder = 4
 
+      const halo = new THREE.Sprite(electronGlowMat)
+      halo.scale.set(0.46, 0.46, 1)
+      halo.renderOrder = 3
+      electron.add(halo)
+
+      group.add(electron)
       cloudGroup.add(group)
       return {
         group,
@@ -257,33 +301,62 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
         lobe.bright ? nucleusPrimaryMat : nucleusSecondaryMat,
       )
       mesh.position.copy(lobe.pos)
+      mesh.renderOrder = 2
       nucleusGroup.add(mesh)
     }
 
-    // 3. Center locator reticle rendered while the true nucleus is sub-pixel
-    const reticleGroup = new THREE.Group()
-    this.reticleGroup = reticleGroup
-    container.add(reticleGroup)
-
-    const reticleMat = new THREE.MeshBasicMaterial({
-      color: style.reticleColor,
+    const nucleusGlowMat = new THREE.SpriteMaterial({
+      map: softGlowTex,
+      color: style.pinInnerGlow,
       transparent: true,
-      opacity: 0.9,
+      opacity: style.nucleusGlowOpacity,
+      blending: glowBlending,
       depthWrite: false,
     })
-    const reticleRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.026, 12, 48), reticleMat)
-    const reticleDot = new THREE.Mesh(new THREE.SphereGeometry(0.055, 16, 12), reticleMat)
-    const tickGeoH = new THREE.BoxGeometry(0.18, 0.03, 0.03)
-    const tickGeoV = new THREE.BoxGeometry(0.03, 0.18, 0.03)
-    const tickLeft = new THREE.Mesh(tickGeoH, reticleMat)
-    tickLeft.position.x = -0.52
-    const tickRight = new THREE.Mesh(tickGeoH, reticleMat)
-    tickRight.position.x = 0.52
-    const tickTop = new THREE.Mesh(tickGeoV, reticleMat)
-    tickTop.position.y = 0.52
-    const tickBottom = new THREE.Mesh(tickGeoV, reticleMat)
-    tickBottom.position.y = -0.52
-    reticleGroup.add(reticleRing, reticleDot, tickLeft, tickRight, tickTop, tickBottom)
+    const nucleusGlow = new THREE.Sprite(nucleusGlowMat)
+    nucleusGlow.scale.set(3.2, 3.2, 1)
+    nucleusGlow.renderOrder = 1
+    nucleusGroup.add(nucleusGlow)
+
+    // 3. Subtle luminous pinpoint denoting the sub-pixel nucleus at low magnification
+    const nucleusPinGroup = new THREE.Group()
+    this.nucleusPinGroup = nucleusPinGroup
+    container.add(nucleusPinGroup)
+
+    const pinCoreMat = new THREE.MeshBasicMaterial({
+      color: style.pinCore,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+    })
+    const pinCore = new THREE.Mesh(new THREE.SphereGeometry(0.042, 18, 14), pinCoreMat)
+    pinCore.renderOrder = 4
+
+    const pinInnerGlowMat = new THREE.SpriteMaterial({
+      map: softGlowTex,
+      color: style.pinInnerGlow,
+      transparent: true,
+      opacity: style.pinInnerOpacity,
+      blending: glowBlending,
+      depthWrite: false,
+    })
+    const pinInnerGlow = new THREE.Sprite(pinInnerGlowMat)
+    pinInnerGlow.scale.set(0.36, 0.36, 1)
+    pinInnerGlow.renderOrder = 3
+
+    const pinOuterGlowMat = new THREE.SpriteMaterial({
+      map: softGlowTex,
+      color: style.pinOuterGlow,
+      transparent: true,
+      opacity: style.pinOuterOpacity,
+      blending: glowBlending,
+      depthWrite: false,
+    })
+    const pinOuterGlow = new THREE.Sprite(pinOuterGlowMat)
+    pinOuterGlow.scale.set(0.92, 0.92, 1)
+    pinOuterGlow.renderOrder = 2
+
+    nucleusPinGroup.add(pinOuterGlow, pinInnerGlow, pinCore)
 
     // 4. Decade reference rings while crossing orders of magnitude of empty void
     const waveGeo = new THREE.TorusGeometry(1, 0.025, 10, 80)
@@ -304,13 +377,17 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
     const radiationGroup = new THREE.Group()
     this.radiationGroup = radiationGroup
     container.add(radiationGroup)
-    this.radiationGeo = new THREE.TorusGeometry(0.2, 0.026, 10, 36)
+    this.radiationGeo = new THREE.TorusGeometry(0.2, 0.025, 10, 36)
 
     this.orbitMat = orbitMat
-    this.electronMat = electronMat
+    this.electronCoreMat = electronCoreMat
+    this.electronGlowMat = electronGlowMat
+    this.pinCoreMat = pinCoreMat
+    this.pinInnerGlowMat = pinInnerGlowMat
+    this.pinOuterGlowMat = pinOuterGlowMat
     this.nucleusPrimaryMat = nucleusPrimaryMat
     this.nucleusSecondaryMat = nucleusSecondaryMat
-    this.reticleMat = reticleMat
+    this.nucleusGlowMat = nucleusGlowMat
 
     this.logScale = 0
     this.sweeping = false
@@ -360,7 +437,6 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
           this.radiationCooldown = RADIATION_INTERVAL_SECONDS
         }
 
-        // Sweep hue continuously across warm -> cyan -> violet to depict continuous emission spectrum
         const hue = (0.06 + this.collapseProgress * 0.72) % 1
         this.tempColor.setHSL(hue, 0.92, this.theme === 'dark' ? 0.64 : 0.44)
 
@@ -372,7 +448,13 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
 
           if (shouldEmit) {
             orbit.electron.getWorldPosition(this.tempWorldPos)
-            this.spawnRadiationPulse(this.tempWorldPos, orbit.group.rotation, this.tempColor, 4.2, 0.55)
+            this.spawnRadiationPulse(
+              this.tempWorldPos,
+              orbit.group.rotation,
+              this.tempColor,
+              4.2,
+              0.55,
+            )
           }
         }
 
@@ -384,7 +466,13 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
         if (this.collapseProgress >= 1) {
           this.collapsePhase = 'collapsed'
           this.tempColor.setHex(this.theme === 'dark' ? 0xfdba74 : 0xea580c)
-          this.spawnRadiationPulse(new THREE.Vector3(0, 0, 0), new THREE.Euler(0, 0, 0), this.tempColor, 11, 0.78)
+          this.spawnRadiationPulse(
+            new THREE.Vector3(0, 0, 0),
+            new THREE.Euler(0, 0, 0),
+            this.tempColor,
+            11,
+            0.78,
+          )
           this.spawnRadiationPulse(
             new THREE.Vector3(0, 0, 0),
             new THREE.Euler(Math.PI * 0.5, 0, 0),
@@ -429,10 +517,12 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       this.nucleusGroup.rotation.x += delta * 0.15
     }
 
-    if (this.reticleGroup?.visible) {
-      const rate = this.collapsePhase === 'collapsed' ? 6.2 : 3.0
-      const amp = this.collapsePhase === 'collapsed' ? 0.16 : 0.08
-      this.reticleGroup.scale.setScalar(1 + Math.sin(elapsed * rate) * amp)
+    if (this.nucleusPinGroup?.visible) {
+      const isCollapsed = this.collapsePhase === 'collapsed'
+      const baseScale = isCollapsed ? 1.48 : 1
+      const rate = isCollapsed ? 5.6 : 2.3
+      const amp = isCollapsed ? 0.22 : 0.085
+      this.nucleusPinGroup.scale.setScalar(baseScale + Math.sin(elapsed * rate) * amp)
     }
   }
 
@@ -481,13 +571,32 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
   public setTheme(theme: ThemeMode): void {
     this.theme = theme
     const style = THEME_STYLES[theme]
+    const glowBlending = theme === 'dark' ? THREE.AdditiveBlending : THREE.NormalBlending
+
     if (this.orbitMat) {
       this.orbitMat.color.setHex(style.orbitColor)
       this.orbitMat.emissive.setHex(style.orbitColor)
     }
-    if (this.electronMat) {
-      this.electronMat.color.setHex(style.electronColor)
-      this.electronMat.emissive.setHex(style.electronEmissive)
+    if (this.electronCoreMat) {
+      this.electronCoreMat.color.setHex(style.electronCore)
+    }
+    if (this.electronGlowMat) {
+      this.electronGlowMat.color.setHex(style.electronGlow)
+      this.electronGlowMat.blending = glowBlending
+      this.electronGlowMat.needsUpdate = true
+    }
+    if (this.pinCoreMat) {
+      this.pinCoreMat.color.setHex(style.pinCore)
+    }
+    if (this.pinInnerGlowMat) {
+      this.pinInnerGlowMat.color.setHex(style.pinInnerGlow)
+      this.pinInnerGlowMat.blending = glowBlending
+      this.pinInnerGlowMat.needsUpdate = true
+    }
+    if (this.pinOuterGlowMat) {
+      this.pinOuterGlowMat.color.setHex(style.pinOuterGlow)
+      this.pinOuterGlowMat.blending = glowBlending
+      this.pinOuterGlowMat.needsUpdate = true
     }
     if (this.nucleusPrimaryMat) {
       this.nucleusPrimaryMat.color.setHex(style.nucleusPrimary)
@@ -497,12 +606,106 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       this.nucleusSecondaryMat.color.setHex(style.nucleusSecondary)
       this.nucleusSecondaryMat.emissive.setHex(style.nucleusEmissive)
     }
-    if (this.reticleMat) {
-      this.reticleMat.color.setHex(style.reticleColor)
+    if (this.nucleusGlowMat) {
+      this.nucleusGlowMat.color.setHex(style.pinInnerGlow)
+      this.nucleusGlowMat.opacity = style.nucleusGlowOpacity
+      this.nucleusGlowMat.blending = glowBlending
+      this.nucleusGlowMat.needsUpdate = true
     }
     for (const wave of this.waveRings) {
       wave.material.color.setHex(style.waveColor)
     }
+    this.applyVisualState()
+  }
+
+  public getAnnotations(): readonly SceneAnnotation[] {
+    if (this.collapsePhase === 'collapsed') {
+      return [
+        {
+          id: 'ruth-collapsed',
+          worldPos: [0, 0, 0],
+          label: 'Colapso clássico',
+          detail: '~10⁻¹¹ s previstos por Maxwell',
+          swatch: 'var(--accent)',
+          offsetX: 60,
+          offsetY: -50,
+        },
+      ]
+    }
+
+    if (this.collapsePhase === 'collapsing' && this.logScale < 0.2) {
+      const lead = this.orbits[0]?.electron
+      if (lead) {
+        lead.getWorldPosition(this.tempWorldPos)
+        return [
+          {
+            id: 'ruth-rad',
+            worldPos: [this.tempWorldPos.x, this.tempWorldPos.y, this.tempWorldPos.z],
+            label: 'Radiação contínua',
+            detail: 'Perda de energia (Maxwell)',
+            swatch: 'var(--accent)',
+            radialOut: true,
+            radialDistance: 62,
+          },
+        ]
+      }
+    }
+
+    if (this.logScale < 0.72) {
+      const items: SceneAnnotation[] = [
+        {
+          id: 'ruth-core-tiny',
+          worldPos: [0, 0, 0],
+          label: 'Núcleo (+Z)',
+          detail: '< 0,01 px nesta escala',
+          swatch: 'var(--accent)',
+          offsetX: 68,
+          offsetY: 64,
+        },
+      ]
+      const lead = this.orbits[0]?.electron
+      if (lead) {
+        lead.getWorldPosition(this.tempWorldPos)
+        items.push({
+          id: 'ruth-electron',
+          worldPos: [this.tempWorldPos.x, this.tempWorldPos.y, this.tempWorldPos.z],
+          label: 'Elétron (−)',
+          detail: 'Eletrosfera · ~10⁻¹⁰ m',
+          swatch: 'var(--swatch-electron)',
+          radialOut: true,
+          radialDistance: 56,
+        })
+      }
+      return items
+    }
+
+    if (this.logScale < 3.7) {
+      return [
+        {
+          id: 'ruth-void',
+          worldPos: [0, 0, 0],
+          label: 'Espaço vazio',
+          detail: 'Proporção real 1 : 100.000',
+          swatch: 'var(--accent)',
+          offsetX: 62,
+          offsetY: -52,
+        },
+      ]
+    }
+
+    const magnification = Math.pow(10, this.logScale)
+    const nucleusRadius = BASE_ATOM_RADIUS * (magnification / MAX_MAGNIFICATION)
+    return [
+      {
+        id: 'ruth-nucleus',
+        worldPos: [nucleusRadius * 0.62, nucleusRadius * 0.56, 0],
+        label: 'Núcleo positivo (+Z)',
+        detail: '~10⁻¹⁵ m · sem nêutrons (1911)',
+        swatch: 'var(--accent)',
+        offsetX: 52,
+        offsetY: -46,
+      },
+    ]
   }
 
   public dispose(): void {
@@ -515,13 +718,17 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
     this.radiationGeo = null
     this.cloudGroup = null
     this.nucleusGroup = null
-    this.reticleGroup = null
+    this.nucleusPinGroup = null
     this.radiationGroup = null
     this.orbitMat = null
-    this.electronMat = null
+    this.electronCoreMat = null
+    this.electronGlowMat = null
+    this.pinCoreMat = null
+    this.pinInnerGlowMat = null
+    this.pinOuterGlowMat = null
     this.nucleusPrimaryMat = null
     this.nucleusSecondaryMat = null
-    this.reticleMat = null
+    this.nucleusGlowMat = null
     this.orbits = []
     this.waveRings = []
     this.emitState = null
@@ -584,9 +791,10 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
   }
 
   private applyVisualState(): void {
+    const style = THEME_STYLES[this.theme]
     const magnification = Math.pow(10, this.logScale)
 
-    if (this.cloudGroup && this.orbitMat && this.electronMat) {
+    if (this.cloudGroup && this.orbitMat && this.electronCoreMat && this.electronGlowMat) {
       const cloudFade = 1 - smoothstep(0.32, 0.86, this.logScale)
       const isCollapsed = this.collapsePhase === 'collapsed'
       this.cloudGroup.visible = cloudFade > 0.005 && !isCollapsed
@@ -594,8 +802,9 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
         this.cloudGroup.scale.setScalar(magnification)
         const guideFade =
           this.collapsePhase === 'collapsing' ? Math.max(0.14, 1 - this.collapseProgress * 1.15) : 1
-        this.orbitMat.opacity = 0.8 * cloudFade * guideFade
-        this.electronMat.opacity = cloudFade
+        this.orbitMat.opacity = style.orbitOpacity * cloudFade * guideFade
+        this.electronCoreMat.opacity = cloudFade
+        this.electronGlowMat.opacity = style.electronGlowOpacity * cloudFade
       }
     }
 
@@ -608,11 +817,14 @@ export class RutherfordModel implements AtomicModel<'rutherford'> {
       }
     }
 
-    if (this.reticleGroup && this.reticleMat) {
-      const reticleFade = 1 - smoothstep(3.15, 4.15, this.logScale)
-      this.reticleGroup.visible = reticleFade > 0.01
-      if (this.reticleGroup.visible) {
-        this.reticleMat.opacity = 0.88 * reticleFade
+    if (this.nucleusPinGroup && this.pinCoreMat && this.pinInnerGlowMat && this.pinOuterGlowMat) {
+      const pinFade = 1 - smoothstep(2.95, 3.95, this.logScale)
+      this.nucleusPinGroup.visible = pinFade > 0.01
+      if (this.nucleusPinGroup.visible) {
+        const collapseBoost = this.collapsePhase === 'collapsed' ? 1.35 : 1
+        this.pinCoreMat.opacity = 0.96 * pinFade
+        this.pinInnerGlowMat.opacity = Math.min(1, style.pinInnerOpacity * collapseBoost) * pinFade
+        this.pinOuterGlowMat.opacity = Math.min(0.6, style.pinOuterOpacity * collapseBoost) * pinFade
       }
     }
 

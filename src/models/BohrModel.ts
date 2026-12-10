@@ -12,6 +12,7 @@ import {
   type CameraPreset,
   type ModelAction,
   type ModelMountContext,
+  type SceneAnnotation,
   type ThemeMode,
 } from '@/engine/types'
 
@@ -387,6 +388,37 @@ export class BohrModel implements AtomicModel<'bohr'> {
       this.emitCurrentState()
     }
     this.updateOrbitHighlights()
+  }
+
+  public getAnnotations(): readonly SceneAnnotation[] {
+    const items: SceneAnnotation[] = [
+      {
+        id: 'bohr-nucleus',
+        worldPos: [0, 0, 0],
+        label: 'Núcleo (+Z)',
+        detail: 'Centro positivo',
+        swatch: '#f58231',
+        offsetX: -66,
+        offsetY: 56,
+      },
+    ]
+
+    if (this.electronMesh) {
+      const pos = new THREE.Vector3()
+      this.electronMesh.getWorldPosition(pos)
+      const energy = BOHR_LEVEL_ENERGY_EV[this.level].toFixed(2).replace('.', ',')
+      items.push({
+        id: 'bohr-electron',
+        worldPos: [pos.x, pos.y, pos.z],
+        label: 'Elétron (−)',
+        detail: `n=${this.level} · ${energy} eV`,
+        swatch: 'var(--accent)',
+        radialOut: true,
+        radialDistance: 58,
+      })
+    }
+
+    return items
   }
 
   public dispose(): void {

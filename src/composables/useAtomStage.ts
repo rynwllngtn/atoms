@@ -13,12 +13,13 @@ import {
 } from 'vue'
 import { useRouter } from 'vue-router'
 import { ATOMIC_MODELS } from '@/data/models'
-import { AtomStage, type ModelFactoryMap } from '@/engine/AtomStage'
+import { AtomStage, type ModelFactoryMap, type ViewportInsets } from '@/engine/AtomStage'
 import {
   createInitialModelStates,
   type ModelAction,
   type ModelId,
   type ModelStateMap,
+  type ProjectedAnnotation,
   type ThemeMode,
 } from '@/engine/types'
 import { BohrModel } from '@/models/BohrModel'
@@ -27,28 +28,29 @@ import { QuantumModel } from '@/models/QuantumModel'
 import { RutherfordModel } from '@/models/RutherfordModel'
 import { ThomsonModel } from '@/models/ThomsonModel'
 
-export type SidebarTab = 'controls' | 'dossier'
-
-export const SIDEBAR_WIDTH_PX = 264
+export const HEADER_HEIGHT_PX = 58
+export const BOTTOM_DOCK_HEIGHT_PX = 78
+export const MOBILE_HEADER_HEIGHT_PX = 50
+export const MOBILE_SHEET_BAR_HEIGHT_PX = 56
 const MOBILE_BREAKPOINT_PX = 768
+
+export type AnnotationsListener = (annotations: readonly ProjectedAnnotation[]) => void
 
 export interface AtomStageController {
   readonly activeModelId: ComputedRef<ModelId>
   readonly theme: Readonly<Ref<ThemeMode>>
   readonly hudVisible: Readonly<Ref<boolean>>
-  readonly sidebarTab: Readonly<Ref<SidebarTab>>
+  readonly annotationsVisible: Readonly<Ref<boolean>>
   readonly mobileSheetOpen: Readonly<Ref<boolean>>
-  readonly compareOpen: Readonly<Ref<boolean>>
   readonly isMobile: Readonly<Ref<boolean>>
   readonly hasInteracted: Readonly<Ref<boolean>>
   readonly modelStates: Readonly<ModelStateMap>
   mountStage: (canvas: HTMLCanvasElement) => void
   unmountStage: () => void
+  subscribeAnnotations: (listener: AnnotationsListener) => () => void
   dispatch: (action: ModelAction) => void
-  setSidebarTab: (tab: SidebarTab) => void
-  toggleDossier: () => void
+  toggleAnnotations: () => void
   toggleMobileSheet: () => void
-  toggleCompare: (force?: boolean) => void
   toggleTheme: () => void
   toggleHud: () => void
   resetCamera: () => void
@@ -104,7 +106,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 /**
  * Thin Vue bridge to the plain TypeScript AtomStage class.
- * No Three.js instance is ever stored inside ref() or reactive().
+ * Three.js instances and per-frame annotation projection updates stay strictly
+ * outside Vue's reactive proxy system.
  */
 export function provideAtomStage(
   activeModelId: ComputedRef<ModelId>,
@@ -112,18 +115,31 @@ export function provideAtomStage(
   const router = useRouter()
 
   let stage: AtomStage | null = null
+  const annotationListeners = new Set<AnnotationsListener>()
+  let lastAnnotations: readonly ProjectedAnnotation[] = []
 
   const theme = ref<ThemeMode>(loadInitialTheme())
   const hudVisible = ref(true)
-  const sidebarTab = ref<SidebarTab>('controls')
-  const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth <= MOBILE_BREAKPOINT_PX : false)
-  const mobileSheetOpen = ref(true)
-  const compareOpen = ref(false)
+  const annotationsVisible = ref(true)
+  const isMobile = ref(
+    typeof window !== 'undefined' ? window.innerWidth <= MOBILE_BREAKPOINT_PX : false,
+  )
+  const mobileSheetOpen = ref(false)
   const hasInteracted = ref(false)
   const modelStates = reactive<ModelStateMap>(createInitialModelStates())
 
-  const desktopLeftInset = computed(() =>
-    !isMobile.value && hudVisible.value ? SIDEBAR_WIDTH_PX : 0,
+  const viewportInsets = computed<ViewportInsets>(() => {
+    if (!hudVisible.value) {
+      return { top: 0, bottom: 0 }
+    }
+    if (isMobile.value) {
+      return { top: MOBILE_HEADER_HEIGHT_PX, bottom: MOBILE_SHEET_BAR_HEIGHT_PX }
+    }
+    return { top: HEADER_HEIGHT_PX, bottom: BOTTOM_DOCK_HEIGHT_PX }
+  })
+
+  const effectiveAnnotationsEnabled = computed(
+    () => hudVisible.value && annotationsVisible.value,
   )
 
   const updateModelState = <TId extends ModelId>(
@@ -131,6 +147,21 @@ export function provideAtomStage(
     state: ModelStateMap[TId],
   ): void => {
     modelStates[id] = state
+  }
+
+  const broadcastAnnotations = (items: readonly ProjectedAnnotation[]): void => {
+    lastAnnotations = items
+    for (const listener of annotationListeners) {
+      listener(items)
+    }
+  }
+
+  const subscribeAnnotations = (listener: AnnotationsListener): (() => void) => {
+    annotationListeners.add(listener)
+    listener(lastAnnotations)
+    return () => {
+      annotationListeners.delete(listener)
+    }
   }
 
   const mountStage = (canvas: HTMLCanvasElement): void => {
@@ -143,13 +174,15 @@ export function provideAtomStage(
       MODEL_FACTORIES,
       {
         onModelStateChange: updateModelState,
+        onAnnotationsUpdate: broadcastAnnotations,
         onUserInteract: () => {
           hasInteracted.value = true
         },
       },
       theme.value,
-      desktopLeftInset.value,
+      viewportInsets.value,
     )
+    stage.setAnnotationsEnabled(effectiveAnnotationsEnabled.value)
     stage.setModel(activeModelId.value, true)
   }
 
@@ -157,41 +190,19 @@ export function provideAtomStage(
     if (!stage) return
     stage.dispose()
     stage = null
+    broadcastAnnotations([])
   }
 
   const dispatch = (action: ModelAction): void => {
     stage?.dispatch(action)
   }
 
-  const setSidebarTab = (tab: SidebarTab): void => {
-    sidebarTab.value = tab
-    if (isMobile.value && !mobileSheetOpen.value) {
-      mobileSheetOpen.value = true
-    }
-  }
-
-  const toggleDossier = (): void => {
-    compareOpen.value = false
-    if (!hudVisible.value) {
-      hudVisible.value = true
-      sidebarTab.value = 'dossier'
-      mobileSheetOpen.value = true
-      return
-    }
-    if (isMobile.value && !mobileSheetOpen.value) {
-      mobileSheetOpen.value = true
-      sidebarTab.value = 'dossier'
-      return
-    }
-    sidebarTab.value = sidebarTab.value === 'dossier' ? 'controls' : 'dossier'
+  const toggleAnnotations = (): void => {
+    annotationsVisible.value = !annotationsVisible.value
   }
 
   const toggleMobileSheet = (): void => {
     mobileSheetOpen.value = !mobileSheetOpen.value
-  }
-
-  const toggleCompare = (force?: boolean): void => {
-    compareOpen.value = typeof force === 'boolean' ? force : !compareOpen.value
   }
 
   const toggleTheme = (): void => {
@@ -206,10 +217,14 @@ export function provideAtomStage(
     stage?.resetCamera()
   }
 
-  watch(activeModelId, (nextId) => {
-    document.documentElement.dataset.model = nextId
-    stage?.setModel(nextId, false)
-  }, { immediate: true })
+  watch(
+    activeModelId,
+    (nextId) => {
+      document.documentElement.dataset.model = nextId
+      stage?.setModel(nextId, false)
+    },
+    { immediate: true },
+  )
 
   watch(
     theme,
@@ -220,8 +235,12 @@ export function provideAtomStage(
     { immediate: true },
   )
 
-  watch(desktopLeftInset, (inset) => {
-    stage?.setLeftInset(inset, false)
+  watch(viewportInsets, (insets) => {
+    stage?.setViewportInsets(insets, false)
+  })
+
+  watch(effectiveAnnotationsEnabled, (enabled) => {
+    stage?.setAnnotationsEnabled(enabled)
   })
 
   const handleViewportResize = (): void => {
@@ -232,21 +251,6 @@ export function provideAtomStage(
     if (event.ctrlKey || event.metaKey || event.altKey) return
     if (isEditableTarget(event.target)) return
 
-    if (event.key === 'Escape' && compareOpen.value) {
-      event.preventDefault()
-      compareOpen.value = false
-      return
-    }
-
-    const lower = event.key.toLowerCase()
-    if (lower === 'c') {
-      event.preventDefault()
-      toggleCompare()
-      return
-    }
-
-    if (compareOpen.value) return
-
     if (event.code === 'Space') {
       event.preventDefault()
       if (document.activeElement instanceof HTMLButtonElement) {
@@ -256,9 +260,10 @@ export function provideAtomStage(
       return
     }
 
-    if (lower === 'i') {
+    const lower = event.key.toLowerCase()
+    if (lower === 'l') {
       event.preventDefault()
-      toggleDossier()
+      toggleAnnotations()
       return
     }
 
@@ -296,19 +301,17 @@ export function provideAtomStage(
     activeModelId,
     theme,
     hudVisible,
-    sidebarTab,
+    annotationsVisible,
     mobileSheetOpen,
-    compareOpen,
     isMobile,
     hasInteracted,
     modelStates,
     mountStage,
     unmountStage,
+    subscribeAnnotations,
     dispatch,
-    setSidebarTab,
-    toggleDossier,
+    toggleAnnotations,
     toggleMobileSheet,
-    toggleCompare,
     toggleTheme,
     toggleHud,
     resetCamera,

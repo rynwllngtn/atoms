@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { disposeObjectTree } from '@/engine/dispose'
-import { createCaloricHaloTexture, createCeramicBumpTexture } from '@/engine/textures'
+import { createCeramicBumpTexture } from '@/engine/textures'
 import type {
   AtomicModel,
   CameraPreset,
@@ -8,6 +8,7 @@ import type {
   DaltonState,
   ModelAction,
   ModelMountContext,
+  SceneAnnotation,
   ThemeMode,
 } from '@/engine/types'
 
@@ -22,11 +23,24 @@ interface AtomSpec {
   readonly bobPhase: number
 }
 
+interface CaloricUniforms {
+  [uniform: string]: THREE.IUniform<unknown>
+  readonly uTime: THREE.IUniform<number>
+  readonly uPhase: THREE.IUniform<number>
+  readonly uDisplace: THREE.IUniform<number>
+  readonly uOpacity: THREE.IUniform<number>
+  readonly uColorCore: THREE.IUniform<THREE.Color>
+  readonly uColorMid: THREE.IUniform<THREE.Color>
+  readonly uColorRim: THREE.IUniform<THREE.Color>
+}
+
 interface AtomEntry {
   readonly spec: AtomSpec
   readonly mesh: THREE.Mesh
-  readonly halo: THREE.Sprite
-  readonly baseHaloScale: number
+  readonly fluidBack: THREE.Mesh
+  readonly fluidFront: THREE.Mesh
+  readonly fluidBackMat: THREE.ShaderMaterial
+  readonly fluidFrontMat: THREE.ShaderMaterial
   readonly startPos: THREE.Vector3
 }
 
@@ -36,6 +50,8 @@ const ELEMENT_RADIUS: Readonly<Record<ElementKind, number>> = {
   H: 0.44,
 }
 
+const FLUID_RADIUS_MULTIPLIER = 1.94
+
 const ELEMENT_STYLES: Readonly<
   Record<
     ThemeMode,
@@ -43,8 +59,11 @@ const ELEMENT_STYLES: Readonly<
       readonly atoms: Readonly<
         Record<ElementKind, { color: number; emissive: number; roughness: number }>
       >
-      readonly caloricColor: number
-      readonly caloricOpacity: number
+      readonly fluidCore: number
+      readonly fluidMid: number
+      readonly fluidRim: number
+      readonly fluidFrontOpacity: number
+      readonly fluidBackOpacity: number
     }
   >
 > = {
@@ -54,8 +73,11 @@ const ELEMENT_STYLES: Readonly<
       O: { color: 0xef4444, emissive: 0x3b0a0a, roughness: 0.32 },
       H: { color: 0xf1f5f9, emissive: 0x1e293b, roughness: 0.28 },
     },
-    caloricColor: 0xf59e0b,
-    caloricOpacity: 0.56,
+    fluidCore: 0xc2410c,
+    fluidMid: 0xf59e0b,
+    fluidRim: 0xfde68a,
+    fluidFrontOpacity: 0.48,
+    fluidBackOpacity: 0.34,
   },
   light: {
     atoms: {
@@ -63,9 +85,121 @@ const ELEMENT_STYLES: Readonly<
       O: { color: 0xdc2626, emissive: 0x2a0808, roughness: 0.34 },
       H: { color: 0x0284c7, emissive: 0x082f49, roughness: 0.32 },
     },
-    caloricColor: 0xd97706,
-    caloricOpacity: 0.42,
+    fluidCore: 0x9a3412,
+    fluidMid: 0xd97706,
+    fluidRim: 0xf59e0b,
+    fluidFrontOpacity: 0.34,
+    fluidBackOpacity: 0.24,
   },
+}
+
+const CALORIC_VERTEX_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uPhase;
+  uniform float uDisplace;
+
+  varying vec3 vObjDir;
+  varying vec3 vNormalView;
+  varying vec3 vViewDir;
+  varying float vWave;
+
+  float gyroid(vec3 p) {
+    return dot(sin(p), cos(p.yzx));
+  }
+
+  void main() {
+    vec3 dir = normalize(position);
+    vec3 flowA = dir * 2.35 + vec3(uTime * 0.42, -uTime * 0.32, uTime * 0.26) + uPhase;
+    vec3 flowB = dir * 4.15 - vec3(uTime * 0.54, uTime * 0.37, -uTime * 0.22) + uPhase * 1.73;
+    float wave = gyroid(flowA) * 0.64 + gyroid(flowB) * 0.36;
+
+    vec3 displaced = position + normal * (wave * uDisplace);
+    vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+
+    vObjDir = dir;
+    vNormalView = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mvPos.xyz);
+    vWave = wave;
+
+    gl_Position = projectionMatrix * mvPos;
+  }
+`
+
+const CALORIC_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uPhase;
+  uniform float uOpacity;
+  uniform vec3 uColorCore;
+  uniform vec3 uColorMid;
+  uniform vec3 uColorRim;
+
+  varying vec3 vObjDir;
+  varying vec3 vNormalView;
+  varying vec3 vViewDir;
+  varying float vWave;
+
+  float gyroid(vec3 p) {
+    return dot(sin(p), cos(p.yzx));
+  }
+
+  void main() {
+    vec3 dir = normalize(vObjDir);
+    float ndotv = clamp(abs(dot(normalize(vNormalView), normalize(vViewDir))), 0.0, 1.0);
+
+    // Domain-warped 3D convection eddies evoking Dalton's continuous elastic caloric fluid
+    vec3 p = dir * 2.85 + vec3(uTime * 0.34, -uTime * 0.48, uTime * 0.22) + uPhase;
+    vec3 warp = vec3(
+      gyroid(p + vec3(1.3, 0.0, 0.7)),
+      gyroid(p + vec3(-0.6, 2.1, -0.9)),
+      gyroid(p + vec3(0.4, -1.5, 1.8))
+    );
+    float f1 = gyroid(p + warp * 0.5) * 0.5 + 0.5;
+    float f2 = gyroid(dir * 5.6 - warp * 0.6 - vec3(0.0, uTime * 0.64, uTime * 0.28) + uPhase) * 0.5 + 0.5;
+    float swirl = clamp(f1 * 0.64 + f2 * 0.36, 0.0, 1.0);
+    float current = smoothstep(0.24, 0.84, swirl);
+
+    // Denser hugging the solid core (high ndotv), tapering softly with an organic liquid edge
+    float thickness = pow(ndotv, 1.28);
+    float edgeBand = smoothstep(0.03, 0.3, ndotv) * (1.0 - smoothstep(0.3, 0.72, ndotv));
+    float meniscus = edgeBand * (0.34 + 0.66 * current);
+    float crest = smoothstep(-0.65, 0.95, vWave) * 0.38 + current * 0.62;
+
+    vec3 color = mix(uColorCore, uColorMid, clamp(thickness * 0.48 + current * 0.58, 0.0, 1.0));
+    color = mix(color, uColorRim, clamp(edgeBand * 0.58 + crest * 0.3, 0.0, 1.0));
+
+    float silhouette = smoothstep(0.0, 0.2, ndotv + vWave * 0.065);
+    float density = (thickness * (0.36 + 0.64 * current) + meniscus * 0.52) * silhouette;
+    float alpha = clamp(density * uOpacity, 0.0, 0.78);
+
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(color, alpha);
+  }
+`
+
+function createCaloricMaterial(
+  theme: ThemeMode,
+  side: THREE.Side,
+  phase: number,
+  radius: number,
+): THREE.ShaderMaterial {
+  const style = ELEMENT_STYLES[theme]
+  const uniforms: CaloricUniforms = {
+    uTime: { value: 0 },
+    uPhase: { value: phase },
+    uDisplace: { value: radius * 0.1 },
+    uOpacity: { value: 0 },
+    uColorCore: { value: new THREE.Color(style.fluidCore) },
+    uColorMid: { value: new THREE.Color(style.fluidMid) },
+    uColorRim: { value: new THREE.Color(style.fluidRim) },
+  }
+  return new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: CALORIC_VERTEX_SHADER,
+    fragmentShader: CALORIC_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    side,
+  })
 }
 
 const TRANSITION_DURATION = 1.02
@@ -188,13 +322,12 @@ function buildAtomSpecs(): AtomSpec[] {
 /**
  * Dalton's model (1803-1808): 9 conserved rigid cores (1 C, 4 O, 4 H) rearranging
  * smoothly across isolated, CH4 + 2 O2, and CO2 + 2 H2O configurations, with an
- * on-demand caloric atmosphere halo (off by default) to contrast the textbook
- * billiard-ball simplification with Dalton's original heat-fluid diagrams.
+ * on-demand 3D animated shader envelope portraying Dalton's elastic caloric fluid.
  */
 export class DaltonModel implements AtomicModel<'dalton'> {
   public readonly id = 'dalton' as const
   public readonly defaultCamera: CameraPreset = {
-    position: [0, 0.55, 11.4],
+    position: [0, 0.55, 11.1],
     target: [0, 0, 0],
   }
   public readonly minDistance = 4.6
@@ -202,7 +335,6 @@ export class DaltonModel implements AtomicModel<'dalton'> {
 
   private assembly: THREE.Group | null = null
   private materials: Record<ElementKind, THREE.MeshStandardMaterial> | null = null
-  private caloricMat: THREE.SpriteMaterial | null = null
   private entries: AtomEntry[] = []
   private emitState: ((state: DaltonState) => void) | null = null
 
@@ -223,7 +355,6 @@ export class DaltonModel implements AtomicModel<'dalton'> {
     root.add(assembly)
 
     const bumpTexture = createCeramicBumpTexture(1808, 128)
-    const caloricTexture = createCaloricHaloTexture(256)
     const style = ELEMENT_STYLES[context.theme]
 
     const materials: Record<ElementKind, THREE.MeshStandardMaterial> = {
@@ -254,20 +385,16 @@ export class DaltonModel implements AtomicModel<'dalton'> {
     }
     this.materials = materials
 
-    const caloricMat = new THREE.SpriteMaterial({
-      map: caloricTexture,
-      color: style.caloricColor,
-      transparent: true,
-      opacity: 0,
-      blending: context.theme === 'dark' ? THREE.AdditiveBlending : THREE.NormalBlending,
-      depthWrite: false,
-    })
-    this.caloricMat = caloricMat
-
     const geometries: Record<ElementKind, THREE.SphereGeometry> = {
       C: new THREE.SphereGeometry(ELEMENT_RADIUS.C, 40, 32),
       O: new THREE.SphereGeometry(ELEMENT_RADIUS.O, 36, 28),
       H: new THREE.SphereGeometry(ELEMENT_RADIUS.H, 32, 24),
+    }
+
+    const fluidGeometries: Record<ElementKind, THREE.SphereGeometry> = {
+      C: new THREE.SphereGeometry(ELEMENT_RADIUS.C * FLUID_RADIUS_MULTIPLIER, 36, 26),
+      O: new THREE.SphereGeometry(ELEMENT_RADIUS.O * FLUID_RADIUS_MULTIPLIER, 32, 24),
+      H: new THREE.SphereGeometry(ELEMENT_RADIUS.H * FLUID_RADIUS_MULTIPLIER, 28, 20),
     }
 
     const specs = buildAtomSpecs()
@@ -276,19 +403,39 @@ export class DaltonModel implements AtomicModel<'dalton'> {
       mesh.position.copy(spec.isolated)
       mesh.renderOrder = 2
 
-      const baseHaloScale = ELEMENT_RADIUS[spec.kind] * 3.85
-      const halo = new THREE.Sprite(caloricMat)
-      halo.scale.set(baseHaloScale, baseHaloScale, 1)
-      halo.visible = false
-      halo.renderOrder = 1
-      mesh.add(halo)
+      const radius = ELEMENT_RADIUS[spec.kind]
+      const fluidGeo = fluidGeometries[spec.kind]
+      const fluidBackMat = createCaloricMaterial(
+        context.theme,
+        THREE.BackSide,
+        spec.bobPhase * 1.9,
+        radius,
+      )
+      const fluidFrontMat = createCaloricMaterial(
+        context.theme,
+        THREE.FrontSide,
+        spec.bobPhase * 1.9,
+        radius,
+      )
+
+      const fluidBack = new THREE.Mesh(fluidGeo, fluidBackMat)
+      fluidBack.visible = false
+      fluidBack.renderOrder = 1
+      mesh.add(fluidBack)
+
+      const fluidFront = new THREE.Mesh(fluidGeo, fluidFrontMat)
+      fluidFront.visible = false
+      fluidFront.renderOrder = 3
+      mesh.add(fluidFront)
 
       assembly.add(mesh)
       return {
         spec,
         mesh,
-        halo,
-        baseHaloScale,
+        fluidBack,
+        fluidFront,
+        fluidBackMat,
+        fluidFrontMat,
         startPos: spec.isolated.clone(),
       }
     })
@@ -313,21 +460,18 @@ export class DaltonModel implements AtomicModel<'dalton'> {
     const caloricTarget = this.showCaloric ? 1 : 0
     const caloricDiff = caloricTarget - this.caloricBlend
     if (Math.abs(caloricDiff) > 0.002) {
-      this.caloricBlend += caloricDiff * (1 - Math.exp(-delta * 8.5))
+      this.caloricBlend += caloricDiff * (1 - Math.exp(-delta * 7.8))
     } else {
       this.caloricBlend = caloricTarget
     }
 
-    const haloVisible = this.caloricBlend > 0.01
-    if (this.caloricMat) {
-      const maxOpacity = ELEMENT_STYLES[this.theme].caloricOpacity
-      this.caloricMat.opacity = this.caloricBlend * maxOpacity
-    }
-
+    const fluidVisible = this.caloricBlend > 0.01
+    const style = ELEMENT_STYLES[this.theme]
     const eased = easeInOutCubic(this.transitionProgress)
     const arcStrength = Math.sin(this.transitionProgress * Math.PI)
     const bobAmplitude = this.phase === 'isolated' ? 0.08 : 0.042
-    const phaseHaloFactor = this.phase === 'isolated' ? 1.05 : 0.88
+    const phaseFluidFactor = this.phase === 'isolated' ? 1.04 : 0.88
+    const fluidScale = phaseFluidFactor * (0.56 + 0.44 * this.caloricBlend)
 
     for (const entry of this.entries) {
       this.tempTarget.copy(entry.spec[this.phase])
@@ -338,11 +482,21 @@ export class DaltonModel implements AtomicModel<'dalton'> {
       this.tempCurrent.y += Math.sin(elapsed * 1.32 + entry.spec.bobPhase) * bobAmplitude
       entry.mesh.position.copy(this.tempCurrent)
 
-      entry.halo.visible = haloVisible
-      if (haloVisible) {
-        const pulse = 1 + Math.sin(elapsed * 1.9 + entry.spec.bobPhase) * 0.045
-        const size = entry.baseHaloScale * phaseHaloFactor * (0.68 + 0.32 * this.caloricBlend) * pulse
-        entry.halo.scale.set(size, size, 1)
+      entry.fluidBack.visible = fluidVisible
+      entry.fluidFront.visible = fluidVisible
+      if (fluidVisible) {
+        const backUniforms = entry.fluidBackMat.uniforms as CaloricUniforms
+        const frontUniforms = entry.fluidFrontMat.uniforms as CaloricUniforms
+        backUniforms.uTime.value = elapsed
+        frontUniforms.uTime.value = elapsed
+        backUniforms.uOpacity.value = this.caloricBlend * style.fluidBackOpacity
+        frontUniforms.uOpacity.value = this.caloricBlend * style.fluidFrontOpacity
+
+        entry.fluidBack.scale.setScalar(fluidScale)
+        entry.fluidFront.scale.setScalar(fluidScale)
+        const spin = elapsed * 0.22 + entry.spec.bobPhase
+        entry.fluidBack.rotation.y = spin
+        entry.fluidFront.rotation.y = spin
       }
     }
 
@@ -373,12 +527,77 @@ export class DaltonModel implements AtomicModel<'dalton'> {
         mat.roughness = atomStyle.roughness
       }
     }
-    if (this.caloricMat) {
-      this.caloricMat.color.setHex(style.caloricColor)
-      this.caloricMat.blending =
-        theme === 'dark' ? THREE.AdditiveBlending : THREE.NormalBlending
-      this.caloricMat.needsUpdate = true
+    for (const entry of this.entries) {
+      for (const mat of [entry.fluidBackMat, entry.fluidFrontMat]) {
+        const uniforms = mat.uniforms as CaloricUniforms
+        uniforms.uColorCore.value.setHex(style.fluidCore)
+        uniforms.uColorMid.value.setHex(style.fluidMid)
+        uniforms.uColorRim.value.setHex(style.fluidRim)
+      }
     }
+  }
+
+  public getAnnotations(): readonly SceneAnnotation[] {
+    const items: SceneAnnotation[] = []
+    const carbon = this.entries[0]
+    const oxygen = this.entries[2]
+    const hydrogen = this.entries[5]
+    const world = this.tempCurrent
+
+    if (carbon) {
+      carbon.mesh.getWorldPosition(world)
+      items.push({
+        id: 'dalton-c',
+        worldPos: [world.x, world.y, world.z],
+        label: 'Carbono (C)',
+        detail: '1× · massa 12 u',
+        swatch: 'var(--swatch-carbon)',
+        offsetX: this.phase === 'reactants' ? -62 : 52,
+        offsetY: this.phase === 'products' ? -72 : -76,
+      })
+
+      if (this.showCaloric && this.caloricBlend > 0.2) {
+        const fluidRadius =
+          ELEMENT_RADIUS.C * FLUID_RADIUS_MULTIPLIER * (this.phase === 'isolated' ? 0.94 : 0.8)
+        items.push({
+          id: 'dalton-caloric',
+          worldPos: [world.x + fluidRadius * 0.7, world.y - fluidRadius * 0.62, world.z],
+          label: 'Calórico',
+          detail: 'Fluido elástico (1808)',
+          swatch: 'var(--accent)',
+          offsetX: 54,
+          offsetY: 46,
+        })
+      }
+    }
+
+    if (oxygen) {
+      oxygen.mesh.getWorldPosition(world)
+      items.push({
+        id: 'dalton-o',
+        worldPos: [world.x, world.y, world.z],
+        label: 'Oxigênio (O)',
+        detail: '4× · massa 16 u',
+        swatch: 'var(--swatch-oxygen)',
+        offsetX: 52,
+        offsetY: -54,
+      })
+    }
+
+    if (hydrogen) {
+      hydrogen.mesh.getWorldPosition(world)
+      items.push({
+        id: 'dalton-h',
+        worldPos: [world.x, world.y, world.z],
+        label: 'Hidrogênio (H)',
+        detail: '4× · massa 1 u',
+        swatch: 'var(--swatch-hydrogen)',
+        offsetX: -54,
+        offsetY: this.phase === 'products' ? 48 : -54,
+      })
+    }
+
+    return items
   }
 
   public dispose(): void {
@@ -387,7 +606,6 @@ export class DaltonModel implements AtomicModel<'dalton'> {
       this.assembly = null
     }
     this.materials = null
-    this.caloricMat = null
     this.entries = []
     this.emitState = null
   }

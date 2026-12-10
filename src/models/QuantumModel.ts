@@ -8,6 +8,7 @@ import type {
   ModelMountContext,
   QuantumOrbital,
   QuantumState,
+  SceneAnnotation,
   ThemeMode,
 } from '@/engine/types'
 
@@ -492,6 +493,135 @@ export class QuantumModel implements AtomicModel<'quantum'> {
       ;(this.colorAttr.array as Float32Array).set(this.targetColors)
       this.colorAttr.needsUpdate = true
     }
+  }
+
+  public getAnnotations(): readonly SceneAnnotation[] {
+    if (this.orbital === '1s') {
+      return [
+        {
+          id: 'q-nucleus',
+          worldPos: [0, 0, 0],
+          label: 'Núcleo',
+          detail: 'Densidade máxima',
+          swatch: 'var(--text-primary)',
+          offsetX: -68,
+          offsetY: 60,
+        },
+        {
+          id: 'q-1s',
+          worldPos: [1.15, 1.0, 0],
+          label: 'Nuvem |ψ₁₀₀|²',
+          detail: 'Probabilidade · sem casca',
+          swatch: 'var(--swatch-phase-pos)',
+          offsetX: 56,
+          offsetY: -46,
+        },
+      ]
+    }
+
+    if (this.orbital === '2s') {
+      const items: SceneAnnotation[] = [
+        {
+          id: 'q-2s-in',
+          worldPos: [0, 0, 0],
+          label: 'Fase + (interna)',
+          detail: 'Sinal da onda · não é carga',
+          swatch: 'var(--swatch-phase-pos)',
+          offsetX: -68,
+          offsetY: -56,
+        },
+        {
+          id: 'q-2s-out',
+          worldPos: [1.55, 1.08, 0],
+          label: 'Fase − (externa)',
+          detail: 'r > 2a₀ · não é carga',
+          swatch: 'var(--swatch-phase-neg)',
+          offsetX: 56,
+          offsetY: -44,
+        },
+      ]
+      if (this.sliced) {
+        items.push({
+          id: 'q-2s-node',
+          worldPos: [-0.68, 0.12, 0],
+          label: 'Nó radial',
+          detail: '|ψ₂₀₀|² = 0 (r = 2a₀)',
+          swatch: 'var(--text-muted)',
+          offsetX: -68,
+          offsetY: 58,
+        })
+      }
+      return items
+    }
+
+    if (this.orbital === '2p') {
+      return [
+        {
+          id: 'q-2p-pos',
+          worldPos: [0.42, 1.68, 0],
+          label: 'Fase +',
+          detail: 'Lóbulo · não é carga',
+          swatch: 'var(--swatch-phase-pos)',
+          offsetX: 62,
+          offsetY: -40,
+        },
+        {
+          id: 'q-2p-neg',
+          worldPos: [0.42, -1.68, 0],
+          label: 'Fase −',
+          detail: 'Lóbulo · não é carga',
+          swatch: 'var(--swatch-phase-neg)',
+          offsetX: 62,
+          offsetY: 40,
+        },
+        {
+          id: 'q-2p-node',
+          worldPos: [-1.95, 0, 0],
+          label: 'Plano nodal',
+          detail: 'Probabilidade nula',
+          swatch: 'var(--text-muted)',
+          offsetX: -54,
+          offsetY: 44,
+        },
+      ]
+    }
+
+    const posLobe = new THREE.Vector3(1.5, 1.5, 0)
+    const negLobe = new THREE.Vector3(-1.5, 1.5, 0)
+    if (this.cloudPivot) {
+      this.cloudPivot.localToWorld(posLobe)
+      this.cloudPivot.localToWorld(negLobe)
+    }
+
+    return [
+      {
+        id: 'q-3d-pos',
+        worldPos: [posLobe.x, posLobe.y, posLobe.z],
+        label: 'Fase +',
+        detail: 'Sinal da onda · não é carga',
+        swatch: 'var(--swatch-phase-pos)',
+        radialOut: true,
+        radialDistance: 54,
+      },
+      {
+        id: 'q-3d-neg',
+        worldPos: [negLobe.x, negLobe.y, negLobe.z],
+        label: 'Fase −',
+        detail: 'Sinal da onda · não é carga',
+        swatch: 'var(--swatch-phase-neg)',
+        radialOut: true,
+        radialDistance: 54,
+      },
+      {
+        id: 'q-3d-node',
+        worldPos: [2.15, 0, 0],
+        label: 'Planos nodais',
+        detail: '2 nós planares',
+        swatch: 'var(--text-muted)',
+        offsetX: 48,
+        offsetY: 54,
+      },
+    ]
   }
 
   public dispose(): void {

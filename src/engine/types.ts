@@ -9,6 +9,35 @@ export interface CameraPreset {
   readonly target: readonly [number, number, number]
 }
 
+export interface SceneAnnotation {
+  readonly id: string
+  readonly worldPos: readonly [number, number, number]
+  readonly label: string
+  readonly detail?: string
+  readonly swatch?: string
+  /** Fixed pixel offset relative to anchor point (used when radialOut is false/omitted). */
+  readonly offsetX?: number
+  readonly offsetY?: number
+  /** When true, pushes the callout radially away from the projected world origin. */
+  readonly radialOut?: boolean
+  readonly radialDistance?: number
+}
+
+export interface ProjectedAnnotation {
+  readonly id: string
+  readonly label: string
+  readonly detail?: string
+  readonly swatch?: string
+  readonly anchorX: number
+  readonly anchorY: number
+  readonly kneeX: number
+  readonly kneeY: number
+  readonly labelX: number
+  readonly labelY: number
+  readonly align: 'left' | 'right'
+  readonly visible: boolean
+}
+
 export type DaltonPhase = 'isolated' | 'reactants' | 'products'
 
 export interface DaltonState {
@@ -18,7 +47,7 @@ export interface DaltonState {
 
 export type ThomsonElectronCount = 5 | 6 | 17
 
-export type ThomsonLayout = 'volumetric' | 'coplanar'
+export type ThomsonLayout = 'volumetric' | 'coplanar' | 'static'
 
 export interface ThomsonState {
   readonly electronCount: ThomsonElectronCount
@@ -98,7 +127,7 @@ export type ModelAction =
   | { readonly type: 'dalton:setPhase'; readonly phase: DaltonPhase }
   | { readonly type: 'dalton:toggleCaloric' }
   | { readonly type: 'thomson:setElectronCount'; readonly count: ThomsonElectronCount }
-  | { readonly type: 'thomson:toggleLayout' }
+  | { readonly type: 'thomson:setLayout'; readonly layout: ThomsonLayout }
   | { readonly type: 'thomson:togglePause' }
   | { readonly type: 'rutherford:setLogScale'; readonly value: number }
   | { readonly type: 'rutherford:toggleSweep' }
@@ -124,6 +153,7 @@ export interface AtomicModel<TId extends ModelId = ModelId> {
   update(delta: number, elapsed: number): void
   handleAction?(action: ModelAction): void
   setTheme?(theme: ThemeMode): void
+  getAnnotations?(): readonly SceneAnnotation[]
   dispose(): void
 }
 

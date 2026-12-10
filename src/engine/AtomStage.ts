@@ -7,6 +7,7 @@ import type {
   ModelAction,
   ModelId,
   ModelStateMap,
+  ProjectedAnnotation,
   ThemeMode,
 } from '@/engine/types'
 
@@ -19,7 +20,13 @@ export interface AtomStageCallbacks {
     id: TId,
     state: ModelStateMap[TId],
   ) => void
+  onAnnotationsUpdate?: (annotations: readonly ProjectedAnnotation[]) => void
   onUserInteract?: () => void
+}
+
+export interface ViewportInsets {
+  readonly top: number
+  readonly bottom: number
 }
 
 interface CameraTransition {
@@ -78,10 +85,17 @@ const MAX_DELTA_SECONDS = 0.05
 const DEFAULT_MIN_DISTANCE = 2.2
 const DEFAULT_MAX_DISTANCE = 24
 const CAMERA_TRANSITION_SECONDS = 0.48
+const CARD_HORIZONTAL_STUB = 14
+const CARD_ESTIMATED_WIDTH = 148
+const CARD_VERTICAL_MARGIN = 26
 
 function easeOutCubic(t: number): number {
   const inv = 1 - t
   return 1 - inv * inv * inv
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max)
 }
 
 export class AtomStage {
@@ -102,6 +116,8 @@ export class AtomStage {
   private readonly rimLight: THREE.DirectionalLight
 
   private readonly backgroundColor = new THREE.Color()
+  private readonly projOrigin = new THREE.Vector3()
+  private readonly projPoint = new THREE.Vector3()
   private currentModel: AnyAtomicModel | null = null
   private theme: ThemeMode
   private rafId: number | null = null
@@ -109,8 +125,11 @@ export class AtomStage {
   private cameraTransition: CameraTransition | null = null
   private viewportWidth: number
   private viewportHeight: number
-  private currentLeftInset: number
-  private targetLeftInset: number
+  private currentTopInset: number
+  private targetTopInset: number
+  private currentBottomInset: number
+  private targetBottomInset: number
+  private annotationsEnabled = true
   private disposed = false
 
   constructor(
@@ -118,14 +137,16 @@ export class AtomStage {
     factories: ModelFactoryMap,
     callbacks: AtomStageCallbacks,
     initialTheme: ThemeMode = 'dark',
-    initialLeftInset = 0,
+    initialInsets: ViewportInsets = { top: 0, bottom: 0 },
   ) {
     this.canvas = canvas
     this.factories = factories
     this.callbacks = callbacks
     this.theme = initialTheme
-    this.currentLeftInset = Math.max(0, initialLeftInset)
-    this.targetLeftInset = this.currentLeftInset
+    this.currentTopInset = Math.max(0, initialInsets.top)
+    this.targetTopInset = this.currentTopInset
+    this.currentBottomInset = Math.max(0, initialInsets.bottom)
+    this.targetBottomInset = this.currentBottomInset
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
@@ -181,7 +202,6 @@ export class AtomStage {
     this.scene.add(this.modelRoot)
 
     this.clock = new THREE.Clock()
-
     this.applyThemeToScene(this.theme)
 
     window.addEventListener('resize', this.handleResize)
@@ -208,15 +228,29 @@ export class AtomStage {
 
     this.mountModel(nextModel)
     this.applyCameraPreset(nextModel.defaultCamera, immediateCamera)
+    this.scene.updateMatrixWorld(true)
     this.renderer.render(this.scene, this.camera)
+    this.emitProjectedAnnotations()
   }
 
-  public setLeftInset(pixels: number, immediate = false): void {
+  public setViewportInsets(insets: ViewportInsets, immediate = false): void {
     if (this.disposed) return
-    this.targetLeftInset = Math.max(0, pixels)
+    this.targetTopInset = Math.max(0, insets.top)
+    this.targetBottomInset = Math.max(0, insets.bottom)
     if (immediate) {
-      this.currentLeftInset = this.targetLeftInset
+      this.currentTopInset = this.targetTopInset
+      this.currentBottomInset = this.targetBottomInset
       this.syncCameraViewOffset()
+    }
+  }
+
+  public setAnnotationsEnabled(enabled: boolean): void {
+    if (this.disposed || this.annotationsEnabled === enabled) return
+    this.annotationsEnabled = enabled
+    if (!enabled) {
+      this.callbacks.onAnnotationsUpdate?.([])
+    } else {
+      this.emitProjectedAnnotations()
     }
   }
 
@@ -230,6 +264,7 @@ export class AtomStage {
     this.theme = theme
     this.applyThemeToScene(theme)
     this.currentModel?.setTheme?.(theme)
+    this.emitProjectedAnnotations()
   }
 
   public resetCamera(): void {
@@ -311,32 +346,136 @@ export class AtomStage {
     }
   }
 
-  /**
-   * Uses the unobstructed viewport width (subtracting the docked sidebar when open)
-   * so wide scenes like Dalton remain comfortably centered without hitting edges.
-   */
   private computeAspectDistanceScale(): number {
-    const usableWidth = Math.max(this.viewportWidth - this.targetLeftInset, 1)
-    const usableAspect = usableWidth / this.viewportHeight
-    if (usableAspect >= 1.24) return 1
+    const usableWidth = Math.max(this.viewportWidth, 1)
+    const usableHeight = Math.max(
+      this.viewportHeight - this.targetTopInset - this.targetBottomInset,
+      1,
+    )
+    const usableAspect = usableWidth / usableHeight
+    if (usableAspect >= 1.24) return 1.02
     if (usableAspect >= 0.94) return 1.12
-    return Math.min(1.48 / Math.max(usableAspect, 0.48), 1.82)
+    return Math.min(1.52 / Math.max(usableAspect, 0.48), 1.85)
   }
 
   /**
-   * Shifts the frustum sub-window horizontally so world origin (0,0,0) lands in
-   * the optical center of the visible area to the right of the left sidebar.
+   * Offsets the frustum sub-window vertically so world origin stays optically
+   * centered between the full-width top timeline header and the bottom control dock.
    */
   private syncCameraViewOffset(): void {
     const w = this.viewportWidth
     const h = this.viewportHeight
+    const verticalShift = (this.currentTopInset - this.currentBottomInset) * 0.5
     this.camera.aspect = w / h
-    if (this.currentLeftInset > 0.25) {
-      this.camera.setViewOffset(w, h, -this.currentLeftInset * 0.5, 0, w, h)
+    if (Math.abs(verticalShift) > 0.25) {
+      this.camera.setViewOffset(w, h, 0, -verticalShift, w, h)
     } else {
       this.camera.clearViewOffset()
     }
     this.camera.updateProjectionMatrix()
+  }
+
+  private emitProjectedAnnotations(): void {
+    const listener = this.callbacks.onAnnotationsUpdate
+    if (!listener) return
+    if (!this.annotationsEnabled || !this.currentModel?.getAnnotations) {
+      listener([])
+      return
+    }
+
+    const raw = this.currentModel.getAnnotations()
+    if (raw.length === 0) {
+      listener([])
+      return
+    }
+
+    const w = this.viewportWidth
+    const h = this.viewportHeight
+    const isCompact = w <= 768
+    const scaleFactor = isCompact ? 0.68 : 1
+    const safeLeft = isCompact ? 8 : 18
+    const safeRight = w - (isCompact ? 8 : 18)
+    const safeTop = this.currentTopInset + (isCompact ? 12 : 20)
+    const safeBottom =
+      h - this.currentBottomInset - (isCompact ? 22 : CARD_VERTICAL_MARGIN)
+
+    this.projOrigin.set(0, 0, 0).project(this.camera)
+    const originX = (this.projOrigin.x * 0.5 + 0.5) * w
+    const originY = (-this.projOrigin.y * 0.5 + 0.5) * h
+
+    const projected: ProjectedAnnotation[] = []
+    for (const item of raw) {
+      const [wx, wy, wz] = item.worldPos
+      this.projPoint.set(wx, wy, wz).project(this.camera)
+      const inDepth = this.projPoint.z >= -1 && this.projPoint.z <= 1
+      const anchorX = (this.projPoint.x * 0.5 + 0.5) * w
+      const anchorY = (-this.projPoint.y * 0.5 + 0.5) * h
+      const inBounds =
+        inDepth &&
+        anchorX >= -4 &&
+        anchorX <= w + 4 &&
+        anchorY >= this.currentTopInset - 4 &&
+        anchorY <= h - this.currentBottomInset + 4
+
+      let dx: number
+      let dy: number
+      if (item.radialOut) {
+        const vx = anchorX - originX
+        const vy = anchorY - originY
+        const len = Math.hypot(vx, vy)
+        const dist = (item.radialDistance ?? 58) * scaleFactor
+        if (len > 1) {
+          dx = (vx / len) * dist
+          dy = (vy / len) * dist * 0.78
+        } else {
+          dx = dist
+          dy = -dist * 0.65
+        }
+      } else {
+        dx = (item.offsetX ?? 54) * scaleFactor
+        dy = (item.offsetY ?? -42) * scaleFactor
+      }
+
+      const estimatedWidth = isCompact ? 116 : CARD_ESTIMATED_WIDTH
+      let align: 'left' | 'right' = dx >= 0 ? 'left' : 'right'
+      if (align === 'left' && anchorX + dx + CARD_HORIZONTAL_STUB + estimatedWidth > safeRight) {
+        dx = -Math.abs(dx)
+        align = 'right'
+      } else if (
+        align === 'right' &&
+        anchorX + dx - CARD_HORIZONTAL_STUB - estimatedWidth < safeLeft
+      ) {
+        dx = Math.abs(dx)
+        align = 'left'
+      }
+
+      const kneeX = clamp(
+        anchorX + dx,
+        safeLeft + (align === 'right' ? estimatedWidth * 0.45 : 6),
+        safeRight - (align === 'left' ? estimatedWidth * 0.45 : 6),
+      )
+      const kneeY = clamp(anchorY + dy, safeTop, Math.max(safeTop + 10, safeBottom))
+      const stub = (isCompact ? 9 : CARD_HORIZONTAL_STUB) * (align === 'left' ? 1 : -1)
+      const labelX = kneeX + stub
+      const labelY = kneeY
+
+      projected.push({
+        id: item.id,
+        label: item.label,
+        detail: item.detail,
+        swatch: item.swatch,
+        anchorX,
+        anchorY,
+        kneeX,
+        kneeY,
+        labelX,
+        labelY,
+        align,
+        visible: inBounds,
+      })
+    }
+
+    listener(projected)
   }
 
   private startLoop(): void {
@@ -358,13 +497,28 @@ export class AtomStage {
     const delta = Math.min(this.clock.getDelta(), MAX_DELTA_SECONDS)
     this.accumulatedElapsed += delta
 
-    const insetDiff = this.targetLeftInset - this.currentLeftInset
-    if (Math.abs(insetDiff) > 0.2) {
-      const factor = 1 - Math.exp(-delta * 12)
-      this.currentLeftInset += insetDiff * factor
-      this.syncCameraViewOffset()
-    } else if (insetDiff !== 0) {
-      this.currentLeftInset = this.targetLeftInset
+    const damp = 1 - Math.exp(-delta * 12)
+    let insetChanged = false
+
+    const topDiff = this.targetTopInset - this.currentTopInset
+    if (Math.abs(topDiff) > 0.2) {
+      this.currentTopInset += topDiff * damp
+      insetChanged = true
+    } else if (topDiff !== 0) {
+      this.currentTopInset = this.targetTopInset
+      insetChanged = true
+    }
+
+    const bottomDiff = this.targetBottomInset - this.currentBottomInset
+    if (Math.abs(bottomDiff) > 0.2) {
+      this.currentBottomInset += bottomDiff * damp
+      insetChanged = true
+    } else if (bottomDiff !== 0) {
+      this.currentBottomInset = this.targetBottomInset
+      insetChanged = true
+    }
+
+    if (insetChanged) {
       this.syncCameraViewOffset()
     }
 
@@ -392,7 +546,9 @@ export class AtomStage {
 
     this.currentModel?.update(delta, this.accumulatedElapsed)
     this.controls.update()
+    this.scene.updateMatrixWorld(true)
     this.renderer.render(this.scene, this.camera)
+    this.emitProjectedAnnotations()
   }
 
   private readonly handleResize = (): void => {

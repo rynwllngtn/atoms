@@ -14,9 +14,9 @@ const progressRatio = computed(() => activeIndex.value / (ATOMIC_MODELS.length -
 </script>
 
 <template>
-  <nav class="timeline" aria-label="Linha do tempo dos modelos atômicos">
+  <nav class="timeline-header" aria-label="Linha do tempo dos modelos atômicos">
     <div
-      class="timeline-list"
+      class="timeline-rail"
       :style="{ '--progress': String(progressRatio) }"
     >
       <span class="timeline-track" aria-hidden="true">
@@ -33,10 +33,9 @@ const progressRatio = computed(() => activeIndex.value / (ATOMIC_MODELS.length -
           'is-visited': index <= activeIndex,
         }"
       >
-        <!-- Progressive glyph expressing the dematerialization of solidity -->
         <span class="node-glyph" aria-hidden="true">
           <svg v-if="model.id === 'dalton'" viewBox="0 0 16 16" width="14" height="14">
-            <circle cx="8" cy="8" r="5.4" fill="currentColor" />
+            <circle cx="8" cy="8" r="5.3" fill="currentColor" />
           </svg>
           <svg v-else-if="model.id === 'thomson'" viewBox="0 0 16 16" width="14" height="14">
             <circle cx="8" cy="8" r="5.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2.2 1.6" />
@@ -66,183 +65,160 @@ const progressRatio = computed(() => activeIndex.value / (ATOMIC_MODELS.length -
           </svg>
         </span>
 
-        <span class="node-year">{{ model.yearShort }}</span>
-        <span class="node-label">{{ model.label }}</span>
-        <span class="node-key">{{ model.shortcut }}</span>
+        <span class="node-text">
+          <span class="node-label">{{ model.label }}</span>
+          <span class="node-year">{{ model.yearShort }}</span>
+        </span>
       </RouterLink>
     </div>
   </nav>
 </template>
 
 <style scoped>
-.timeline {
-  padding: 0.45rem 0.65rem 0.55rem;
+.timeline-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--header-height);
+  padding: 0 1.4rem;
   border-bottom: 1px solid var(--rule);
-  flex-shrink: 0;
+  background: var(--rail-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
-.timeline-list {
+.timeline-rail {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: center;
+  width: min(760px, 100%);
 }
 
 .timeline-track {
   position: absolute;
-  left: 16px;
-  top: 16px;
-  bottom: 16px;
-  width: 1px;
+  left: 10%;
+  right: 10%;
+  top: 13px;
+  height: 1px;
   background: var(--rule);
   pointer-events: none;
 }
 
 .timeline-fill {
   display: block;
-  width: 100%;
-  height: calc(var(--progress) * 100%);
+  height: 100%;
+  width: calc(var(--progress) * 100%);
   background: var(--accent);
-  transition: height 0.24s ease, background-color 0.24s ease;
+  transition: width 0.24s ease, background-color 0.24s ease;
 }
 
 .timeline-node {
   position: relative;
-  display: grid;
-  grid-template-columns: 20px 2.35rem 1fr auto;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 0.46rem;
-  height: 31px;
-  padding: 0 0.45rem 0 0.42rem;
+  gap: 0.2rem;
+  padding: 0.16rem 0.25rem;
   border-radius: var(--radius-sm);
-  border: 1px solid transparent;
   text-decoration: none;
   color: var(--text-muted);
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: color 0.15s ease;
 }
 
 .timeline-node:hover {
-  background: var(--surface-hover);
   color: var(--text-primary);
 }
 
-.timeline-node.is-visited .node-glyph {
-  color: var(--accent);
-}
-
-.timeline-node.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--text-primary);
+.timeline-node:hover .node-glyph {
+  border-color: var(--border-strong);
 }
 
 .node-glyph {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
+  border: 1px solid var(--rule);
   background: var(--rail-bg);
   color: var(--text-muted);
   z-index: 1;
-  transition: color 0.18s ease;
+  transition: color 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.timeline-node.is-visited .node-glyph {
+  color: var(--accent);
+  border-color: var(--border-strong);
 }
 
 .timeline-node.is-active .node-glyph {
   color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.node-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+
+.node-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: color 0.15s ease;
+}
+
+.timeline-node.is-active .node-label {
+  color: var(--text-primary);
+  font-weight: 700;
 }
 
 .node-year {
   font-family: var(--font-mono);
-  font-size: 0.67rem;
+  font-size: 0.62rem;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
   color: var(--text-muted);
 }
 
 .timeline-node.is-active .node-year {
   color: var(--accent-text);
-  font-weight: 700;
 }
 
-.node-label {
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.timeline-node.is-active .node-label {
-  color: var(--text-primary);
-}
-
-.node-key {
-  font-family: var(--font-mono);
-  font-size: 0.64rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  opacity: 0.72;
-}
-
-.timeline-node.is-active .node-key {
-  color: var(--accent-text);
-  opacity: 1;
-}
-
-/* Mobile horizontal timeline bar */
-@media (max-width: 768px) {
-  .timeline {
-    padding: 0.35rem 0.45rem max(0.4rem, env(safe-area-inset-bottom));
-    border-bottom: 0;
-    border-top: 1px solid var(--border);
-    background: var(--rail-bg);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+@media (max-width: 900px) {
+  .timeline-header {
+    padding: 0 0.6rem;
   }
 
-  .timeline-list {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 2px;
+  .node-year {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .timeline-header {
+    height: calc(50px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 0.35rem 0;
+  }
+
+  .node-glyph {
+    width: 22px;
+    height: 22px;
   }
 
   .timeline-track {
-    left: 10%;
-    right: 10%;
-    top: 14px;
-    bottom: auto;
-    width: auto;
-    height: 1px;
-  }
-
-  .timeline-fill {
-    height: 100%;
-    width: calc(var(--progress) * 100%);
-    transition: width 0.24s ease, background-color 0.24s ease;
-  }
-
-  .timeline-node {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 0.16rem;
-    height: auto;
-    padding: 0.22rem 0.15rem 0.26rem;
-    text-align: center;
-  }
-
-  .node-year,
-  .node-key {
-    display: none;
+    top: 12px;
   }
 
   .node-label {
-    font-size: 0.67rem;
-    line-height: 1.1;
-    white-space: nowrap;
+    font-size: 0.66rem;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 100%;
   }
 }
 </style>

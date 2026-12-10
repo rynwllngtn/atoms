@@ -80,56 +80,6 @@ export function createRadialGlowTexture(
 }
 
 /**
- * Generates an engraving-inspired radial caloric atmosphere halo (fading fluid
- * cloud with faint concentric density ripples evoking Dalton's 1808 plates).
- */
-export function createCaloricHaloTexture(size = 256): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')
-
-  if (ctx) {
-    const half = size / 2
-    const glow = ctx.createRadialGradient(half, half, half * 0.24, half, half, half)
-    glow.addColorStop(0, 'rgba(255, 255, 255, 0.88)')
-    glow.addColorStop(0.46, 'rgba(255, 255, 255, 0.42)')
-    glow.addColorStop(0.76, 'rgba(255, 255, 255, 0.14)')
-    glow.addColorStop(0.95, 'rgba(255, 255, 255, 0.04)')
-    glow.addColorStop(1, 'rgba(255, 255, 255, 0)')
-    ctx.fillStyle = glow
-    ctx.fillRect(0, 0, size, size)
-
-    // Subtle delicate boundary hatching inspired by Dalton's original diagrams
-    ctx.save()
-    ctx.translate(half, half)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)'
-    ctx.lineWidth = 1.6
-    ctx.setLineDash([4, 6])
-    ctx.beginPath()
-    ctx.arc(0, 0, half * 0.92, 0, Math.PI * 2)
-    ctx.stroke()
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)'
-    ctx.lineWidth = 1.1
-    ctx.setLineDash([])
-    const rays = 24
-    for (let i = 0; i < rays; i++) {
-      const angle = (i / rays) * Math.PI * 2
-      ctx.beginPath()
-      ctx.moveTo(Math.cos(angle) * half * 0.45, Math.sin(angle) * half * 0.45)
-      ctx.lineTo(Math.cos(angle) * half * 0.89, Math.sin(angle) * half * 0.89)
-      ctx.stroke()
-    }
-    ctx.restore()
-  }
-
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.needsUpdate = true
-  return texture
-}
-
-/**
  * Generates a sharp tabular-monospace badge texture for in-scene 3D annotations
  * (such as Bohr's n=1..4 shell identifiers).
  */
